@@ -28,6 +28,16 @@
   <button id="g-voice">🔇 음성</button>
   <button id="g-roads" class="on">도로 선명하게</button>
 </div>
+<script>
+  // 브이월드 지도 켜기 (출발점 근처 하늘에서 시작)
+  const vmap = new vw.Map();
+  vmap.setOption({
+    mapId: 'vmap',
+    initPosition: new vw.CameraPosition(new vw.CoordZ(127.0285, 37.4950, 500), new vw.Direction(20, -40, 0)),
+    logo: true, navigation: false
+  });
+  vmap.start();
+</script>
 <script type="module" src="guide.js"></script>
 </body>
 </html>
