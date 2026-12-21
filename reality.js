@@ -46,6 +46,9 @@ const VIEWS = {
   sky: { label: '하늘 시점', dist: 230, pitch: 0.95 }
 };
 const MIN_DIST = 3, MAX_DIST = 900;
+// 한국 안이면 브이월드 실사 건물(사진 입힌 진짜 건물 모양)을 써요
+const KOREA_BOX = [124.5, 33.0, 131.95, 38.75];
+const inKorea = ([lng, lat]) => lng >= KOREA_BOX[0] && lng <= KOREA_BOX[2] && lat >= KOREA_BOX[1] && lat <= KOREA_BOX[3];
 
 /* ---------- 상태 ---------- */
 let R = null; // 렌더러 등 한 번만 만드는 것들
@@ -53,8 +56,10 @@ const S = {
   open: false, mode: 'car', sel: null, O: null, tiles: new Map(), graph: new Graph(), tileUrl: null,
   cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, hold: false, vis: [0, 0],
   traffic: [], peds: [], timeKey: defaultTime(), quality: matchMedia('(pointer:coarse)').matches ? 'mid' : 'high',
-  nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0, shadowExt: 130
+  nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0, shadowExt: 130,
+  real: null, realOn: true
 };
+try { S.realOn = localStorage.getItem('rv-real') !== 'off'; } catch (e) { /* 무시 */ }
 
 /* ---------- 좌표 ---------- */
 function mercY(lat) { const r = (lat * Math.PI) / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2; }
@@ -85,7 +90,9 @@ function buildUI() {
       <button id="rvx-view" type="button" title="거리 높이 / 하늘에서 보기"></button>
       <button id="rvx-time" type="button" title="시간대 바꾸기"></button>
       <button id="rvx-q" type="button" title="화질 바꾸기"></button>
+      <button id="rvx-real" type="button" title="실제 건물 사진 / 그린 건물 바꾸기" hidden></button>
     </div>
+    <div class="rvx-attr" id="rvx-attr" hidden>건물 외관: 브이월드(국토교통부) 3D 건물</div>
     <div class="rvx-zoom">
       <button id="rvx-in" type="button" aria-label="가까이">+</button>
       <button id="rvx-out" type="button" aria-label="멀리">−</button>
@@ -108,6 +115,12 @@ function buildUI() {
     flyTo({ dist: v.dist, pitch: v.pitch });
   };
   $('rvx-north').onclick = () => flyTo({ yaw: 0 });
+  $('rvx-real').onclick = () => {
+    S.realOn = !S.realOn;
+    try { localStorage.setItem('rv-real', S.realOn ? 'on' : 'off'); } catch (e) { /* 무시 */ }
+    applyReal();
+    toast(S.realOn ? '실제 건물 외관을 보여 줘요 (브이월드)' : '직접 그린 건물로 바꿨어요');
+  };
   $('rvx-in').onclick = () => flyTo({ dist: clamp(S.cam.dist * 0.6, MIN_DIST, MAX_DIST) }, 0.35);
   $('rvx-out').onclick = () => flyTo({ dist: clamp(S.cam.dist / 0.6, MIN_DIST, MAX_DIST) }, 0.35);
   setupControls($('rvx-c'));
@@ -361,6 +374,8 @@ function initRenderer() {
   scene.add(cursor);
 
   R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, composer: null, bloom: null, envRT: null };
+  // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
+  R.bldMats = new Set([...M.facade, M.roof, M.shop, M.mech, M.pad, M.beacon]);
 }
 
 function resize() {
@@ -371,6 +386,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   if (R.composer) { R.composer.setPixelRatio(renderer.getPixelRatio()); R.composer.setSize(w, h); }
+  if (S.real) S.real.resize();
 }
 
 function setQuality(k) {
@@ -442,6 +458,7 @@ function setTime(k) {
   } else R.envRT = R.pmrem.fromScene(R.envScene, 0.02);
   scene.environment = R.envRT.texture;
   scene.environmentIntensity = T.env;
+  if (S.real) S.real.setTime(k);
   updateBloom();
   syncButtons();
 }
@@ -513,6 +530,8 @@ function loadTile(t) {
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
       entry.group = res.group; entry.lamps = res.lamps;
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
+      tagBld(res.group);
+      if (realShown()) setBldVis(res.group, false);
       R.scene.add(res.group);
       S.graph.addTile(t.key, res.lines, res.names, res.blds);
       entry.state = 'ready';
@@ -523,6 +542,38 @@ function loadTile(t) {
   })();
   S.tiles.set(t.key, entry);
   return entry.promise;
+}
+
+/* ---------- 실사 건물 (브이월드) ---------- */
+function realShown() { return !!(S.real && S.realOn && S.real.st.near > 0); }
+function tagBld(g) { g.traverse((o) => { if (o.material && R.bldMats.has(o.material)) o.userData.bld = true; }); }
+function setBldVis(g, v) { g.traverse((o) => { if (o.userData.bld) o.visible = v; }); }
+function applyReal() {
+  const on = realShown();
+  for (const e of S.tiles.values()) if (e.group) setBldVis(e.group, !on);
+  for (const l of S.lms || []) l.group.visible = !on;
+  if (S.real) S.real.setVisible(S.realOn);
+  const b = $('rvx-real');
+  b.hidden = !S.real;
+  b.textContent = S.realOn ? '실사 건물' : '그린 건물';
+  b.classList.toggle('on', S.realOn);
+  $('rvx-attr').hidden = !on;
+}
+async function startReal(sel, sid) {
+  if (!inKorea(sel.lngLat)) return;
+  try {
+    const mod = await import('./rv/realbld.js?v=1');
+    if (sid !== session.id || !S.open) return;
+    S.real = mod.createRealBuildings({
+      renderer: R.renderer, camera: R.camera, origin: sel.lngLat, O: S.O, timeKey: S.timeKey,
+      onBaked: (st) => { if (st.near === 1 && sid === session.id) applyReal(); }
+    });
+    R.scene.add(S.real.group);
+    applyReal();
+  } catch (err) {
+    console.warn('실사 건물을 불러오지 못했어요', err);
+    S.real = null;
+  }
 }
 
 function disposeGroup(g) {
@@ -679,6 +730,7 @@ async function open(sel) {
   setTime(S.timeKey);
   attachMini(sel.lngLat);
   applyCamera();
+  startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
   S.raf = requestAnimationFrame(loop);
@@ -715,6 +767,8 @@ function close() {
   for (const l of S.lms || []) { R.scene.remove(l.group); l.group.traverse((o) => o.isMesh && o.geometry.dispose()); }
   for (const sp of S.lmLabels || []) { R.scene.remove(sp); sp.material.map.dispose(); sp.material.dispose(); }
   S.lms = []; S.lmLabels = [];
+  if (S.real) { S.real.dispose(); S.real = null; }
+  $('rvx-real').hidden = true; $('rvx-attr').hidden = true;
   detachMini();
   $('rvx').hidden = true;
   document.documentElement.classList.remove('rvx-on');
@@ -897,6 +951,7 @@ function step(dt) {
   R.sun.position.set(c.x + sd.x * 500, Math.max(60, sd.y * 500), c.z + sd.z * 500);
   R.sky.position.copy(R.camera.position);
   R.stars.position.copy(R.camera.position);
+  if (S.real && S.realOn) S.real.update();
 }
 
 function render() {
