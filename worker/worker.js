@@ -78,7 +78,10 @@ async function bus(url, env) {
   const lng = Number(url.searchParams.get('lng'));
   if (!isFinite(lat) || !isFinite(lng)) throw new Error('lat,lng required');
   if (!env.DATA_GO_KR_KEY) throw new Error('DATA_GO_KR_KEY missing');
-  const key = encodeURIComponent(env.DATA_GO_KR_KEY);
+  // Encoding 키(%가 들어 있음)를 넣어도 되도록 한 번 풀어서 다시 인코딩
+  let raw = env.DATA_GO_KR_KEY.trim();
+  if (raw.includes('%')) { try { raw = decodeURIComponent(raw); } catch (e) { /* 그대로 사용 */ } }
+  const key = encodeURIComponent(raw);
 
   // 1) 서울
   try {
