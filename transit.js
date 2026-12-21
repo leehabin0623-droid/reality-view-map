@@ -3,281 +3,146 @@
   'use strict';
 
   const OVERPASS = 'https://overpass-api.de/api/interpreter';
-  const CELL = 0.2;            // 노선 데이터를 받는 격자 크기(도)
-  const LINE_MIN_ZOOM = 10.5;  // 이보다 넓게 보면 노선을 새로 받지 않음
   const cfg = window.RV_CONFIG || {};
-
-  /* 노선 색이 데이터에 없을 때 쓰는 한국 노선 기본 색 */
-  const KR_COLORS = {
-    '1': '#0052A4', '2': '#00A84D', '3': '#EF7C1C', '4': '#00A5DE', '5': '#996CAC',
-    '6': '#CD7C2F', '7': '#747F00', '8': '#E6186C', '9': '#BDB092',
-    '경의중앙': '#77C4A3', '경의·중앙': '#77C4A3', '공항': '#0090D2', '경춘': '#0C8E72',
-    '수인분당': '#FABE00', '수인·분당': '#FABE00', '신분당': '#D4003B', '우이신설': '#B0CE18',
-    '서해': '#81A914', '김포골드': '#A17800', '신림': '#6789CA', '경강': '#003DA5',
-    'GTX-A': '#9A6292', 'A': '#9A6292', '의정부': '#FDA600', '에버라인': '#509F22', 'E': '#509F22'
-  };
-
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const map = () => window.rvMap;
+  const cleanName = (s) => String(s || '').replace(/\s*\(.*?\)\s*/g, '').replace(/역$/, '').trim();
 
-  /* ---------- 데이터 모음 ---------- */
+  /* ---------- 한국 도시철도 데이터 (OpenStreetMap에서 미리 만든 파일) ---------- */
+  // stations: [이름, 경도, 위도], lines: {name, short, color, route, v: [[역 번호...], ...]}
+  let metro = null;
+  let metroReady = null;
+  const stationLines = new Map(); // 역 번호 -> Set(노선 번호)
 
-  const rels = new Map();   // relation id -> {id, tags, stops:[node ids], ways:[way ids]}
-  const ways = new Map();   // way id -> coords
-  const nodes = new Map();  // node id -> {lat, lon, name}
-  const loadedCells = new Set();
-  const pendingCells = new Set();
-
-  function relColor(t) {
-    const c = t.colour || t.color;
-    if (c && /^#?[0-9a-f]{3,8}$/i.test(c)) return c.startsWith('#') ? c : '#' + c;
-    const ref = (t.ref || '').replace(/호선|선$/g, '');
-    return KR_COLORS[ref] || KR_COLORS[(t.name || '').replace(/\s/g, '').match(/(\d+)호선/)?.[1]] || '#7a8594';
-  }
-
-  function lineKey(t) {
-    return (t.network || '') + '|' + (t.ref || t.name || '').trim();
-  }
-
-  function lineName(t) {
-    if (t.ref && /^\d+$/.test(t.ref)) return t.ref + '호선';
-    if (t.ref) return t.ref.endsWith('선') ? t.ref : t.ref + (/[가-힣]$/.test(t.ref) ? '선' : '');
-    return (t.name || '').split(/[:(]/)[0].trim();
-  }
-
-  const isWanted = (t) => t.type === 'route' &&
-    (/^(subway|light_rail|monorail)$/.test(t.route) || (t.route === 'train' && (t.colour || t.color)));
-
-  async function overpass(q) {
-    const res = await fetch(OVERPASS, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'data=' + encodeURIComponent(q)
-    });
-    if (!res.ok) throw new Error('overpass ' + res.status);
-    return res.json();
-  }
-
-  async function loadCell(cx, cy) {
-    const key = cx + ',' + cy;
-    if (loadedCells.has(key) || pendingCells.has(key)) return;
-    pendingCells.add(key);
-    const s = (cy * CELL).toFixed(3), w = (cx * CELL).toFixed(3);
-    const n = ((cy + 1) * CELL).toFixed(3), e = ((cx + 1) * CELL).toFixed(3);
-    const bb = `${s},${w},${n},${e}`;
-    const q = `[out:json][timeout:60];
-(
-  rel["type"="route"]["route"~"^(subway|light_rail|monorail)$"](${bb});
-  rel["type"="route"]["route"="train"]["colour"](${bb});
-)->.r;
-.r out body;
-way(r.r)(${bb});
-out geom;
-node(r.r)["name"];
-out;`;
-    try {
-      const data = await overpass(q);
-      for (const el of data.elements) {
-        if (el.type === 'relation' && isWanted(el.tags || {})) {
-          if (!rels.has(el.id)) {
-            rels.set(el.id, {
-              id: el.id, tags: el.tags,
-              stops: el.members.filter((m) => m.type === 'node' && /^stop/.test(m.role)).map((m) => m.ref),
-              platforms: el.members.filter((m) => m.type === 'node' && /^platform/.test(m.role)).map((m) => m.ref),
-              ways: el.members.filter((m) => m.type === 'way' && !/platform/.test(m.role)).map((m) => m.ref)
-            });
-          }
-        } else if (el.type === 'way' && el.geometry) {
-          ways.set(el.id, el.geometry.map((p) => [p.lon, p.lat]));
-        } else if (el.type === 'node') {
-          nodes.set(el.id, { lat: el.lat, lon: el.lon, name: (el.tags || {})['name:ko'] || (el.tags || {}).name });
-        }
-      }
-      loadedCells.add(key);
-      redrawLines();
-    } catch (err) {
-      console.warn('노선 데이터를 못 받았어요', err);
-    } finally {
-      pendingCells.delete(key);
+  function loadMetro() {
+    if (!metroReady) {
+      metroReady = fetch('data/kr-metro.json').then((r) => r.json()).then((d) => {
+        metro = d;
+        d.lines.forEach((L, li) => L.v.forEach((seq) => seq.forEach((s) => {
+          if (!stationLines.has(s)) stationLines.set(s, new Set());
+          stationLines.get(s).add(li);
+        })));
+        return d;
+      }).catch((e) => { console.warn('노선 데이터를 못 불러왔어요', e); metroReady = null; });
     }
+    return metroReady;
   }
 
-  function loadView() {
-    const m = map();
-    if (!m || m.getZoom() < LINE_MIN_ZOOM) return;
-    const b = m.getBounds();
-    const x0 = Math.floor(b.getWest() / CELL), x1 = Math.floor(b.getEast() / CELL);
-    const y0 = Math.floor(b.getSouth() / CELL), y1 = Math.floor(b.getNorth() / CELL);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 9) return;
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) loadCell(x, y);
-  }
-
-  /* ---------- 노선 그리기 ---------- */
+  const ll = (s) => [metro.stations[s][1], metro.stations[s][2]];
 
   function lineFeatures() {
-    const used = new Set();
+    if (!metro) return { type: 'FeatureCollection', features: [] };
     const feats = [];
-    // 지하철을 기차보다 위에 오도록 순서 정렬
-    const list = [...rels.values()].sort((a, b) => (a.tags.route === 'train') - (b.tags.route === 'train'));
-    for (const r of list) {
-      const color = relColor(r.tags);
-      for (const wid of r.ways) {
-        const key = wid + '|' + color;
-        if (used.has(key) || !ways.has(wid)) continue;
-        used.add(key);
-        feats.push({ type: 'Feature', properties: { color, train: r.tags.route === 'train' ? 1 : 0 }, geometry: { type: 'LineString', coordinates: ways.get(wid) } });
+    metro.lines.forEach((L) => {
+      const seen = new Set();
+      for (const seq of L.v) {
+        for (let i = 1; i < seq.length; i++) {
+          const k = Math.min(seq[i - 1], seq[i]) + '-' + Math.max(seq[i - 1], seq[i]);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          feats.push({ type: 'Feature', properties: { color: L.color, train: L.route === 'train' ? 1 : 0 }, geometry: { type: 'LineString', coordinates: [ll(seq[i - 1]), ll(seq[i])] } });
+        }
       }
-    }
+    });
     return { type: 'FeatureCollection', features: feats };
   }
 
   function stationFeatures() {
-    const seen = new Map();
-    for (const r of rels.values()) {
-      for (const id of r.stops) {
-        const n = nodes.get(id);
-        if (!n || !n.name) continue;
-        const k = cleanName(n.name);
-        if (!seen.has(k)) seen.set(k, { n, lines: new Set() });
-        seen.get(k).lines.add(lineKey(r.tags));
-      }
-    }
+    if (!metro) return { type: 'FeatureCollection', features: [] };
     return {
       type: 'FeatureCollection',
-      features: [...seen.entries()].map(([k, v]) => ({
+      features: metro.stations.map((s, i) => ({
         type: 'Feature',
-        properties: { name: k, transfer: v.lines.size > 1 ? 1 : 0 },
-        geometry: { type: 'Point', coordinates: [v.n.lon, v.n.lat] }
+        properties: { name: s[0], transfer: (stationLines.get(i)?.size || 0) > 1 ? 1 : 0 },
+        geometry: { type: 'Point', coordinates: [s[1], s[2]] }
       }))
     };
   }
 
-  let redrawTimer = 0;
-  function redrawLines() {
-    clearTimeout(redrawTimer);
-    redrawTimer = setTimeout(() => {
-      const src = map() && map().getSource('rv-lines');
-      if (src) src.setData(lineFeatures());
-      const st = map() && map().getSource('rv-net-stations');
-      if (st && networkMode) st.setData(stationFeatures());
-    }, 150);
-  }
+  /* ---------- 지도 레이어 ---------- */
+
+  let networkMode = false;
 
   function addLayers(m) {
     if (m.getSource('rv-lines')) return;
     const before = m.getLayer('rv-tr-station') ? 'rv-tr-station' : undefined;
+    const dark = document.documentElement.dataset.theme === 'dark';
     m.addSource('rv-lines', { type: 'geojson', data: lineFeatures() });
     m.addLayer({
       id: 'rv-net-dim', type: 'background', layout: { visibility: networkMode ? 'visible' : 'none' },
-      paint: { 'background-color': document.documentElement.dataset.theme === 'dark' ? '#0e1013' : '#ffffff', 'background-opacity': 0.72 }
+      paint: { 'background-color': dark ? '#0e1013' : '#ffffff', 'background-opacity': 0.75 }
     }, before);
+    /* 노선은 역과 역을 잇는 선이라, 아주 크게 확대하면 실제 선로(지도 기본)와 어긋나므로 흐리게 함 */
+    const fade = ['interpolate', ['linear'], ['zoom'], 14.5, 1, 16, 0.25];
     m.addLayer({
       id: 'rv-lines-casing', type: 'line', source: 'rv-lines',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: {
-        'line-color': '#ffffff',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 14, 6, 17, 9],
-        'line-opacity': ['case', ['==', ['get', 'train'], 1], 0.6, 0.9]
-      }
+      paint: { 'line-color': dark ? '#15181d' : '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 13, 5.5, 16, 8], 'line-opacity': fade }
     }, before);
     m.addLayer({
       id: 'rv-lines', type: 'line', source: 'rv-lines',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3.5, 17, 6],
-        'line-opacity': ['case', ['==', ['get', 'train'], 1], 0.7, 0.95]
-      }
+      paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.4, 13, 3.2, 16, 5], 'line-opacity': fade }
     }, before);
     m.addSource('rv-net-stations', { type: 'geojson', data: networkMode ? stationFeatures() : { type: 'FeatureCollection', features: [] } });
     m.addLayer({
       id: 'rv-net-station', type: 'circle', source: 'rv-net-stations',
       paint: {
-        'circle-radius': ['case', ['==', ['get', 'transfer'], 1], 5, 3.5],
-        'circle-color': '#fff', 'circle-stroke-color': '#222', 'circle-stroke-width': ['case', ['==', ['get', 'transfer'], 1], 2, 1.2]
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['==', ['get', 'transfer'], 1], 2.5, 1.5], 13, ['case', ['==', ['get', 'transfer'], 1], 5, 3.5]],
+        'circle-color': '#fff', 'circle-stroke-color': '#222',
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, 0.8, 13, ['case', ['==', ['get', 'transfer'], 1], 2, 1.2]]
       }
     });
     m.addLayer({
       id: 'rv-net-station-label', type: 'symbol', source: 'rv-net-stations', minzoom: 10.5,
-      layout: {
-        'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11,
-        'text-anchor': 'left', 'text-offset': [0.7, 0], 'text-optional': true
-      },
-      paint: { 'text-color': '#222', 'text-halo-color': '#fff', 'text-halo-width': 1.4 }
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-anchor': 'left', 'text-offset': [0.7, 0], 'text-optional': true },
+      paint: { 'text-color': dark ? '#eef1f5' : '#222', 'text-halo-color': dark ? '#15181d' : '#fff', 'text-halo-width': 1.4 }
     });
   }
 
   (window.rvOnStyle = window.rvOnStyle || []).push((m) => {
     addLayers(m);
-    if (!m.__rvTransitBound) {
-      m.__rvTransitBound = true;
-      m.on('moveend', loadView);
-      m.on('load', loadView);
-    }
-    loadView();
+    loadMetro().then(() => {
+      const src = m.getSource('rv-lines');
+      if (src) src.setData(lineFeatures());
+      if (networkMode) m.getSource('rv-net-stations').setData(stationFeatures());
+    });
   });
 
-  /* ---------- 역 이름 맞추기 ---------- */
-
-  const cleanName = (s) => String(s || '').replace(/\s*\(.*?\)\s*/g, '').replace(/역$/, '').trim();
+  /* ---------- 역 찾기 ---------- */
 
   function distM(a, b) {
-    const R = 6371000, toR = Math.PI / 180;
-    const dLat = (b[1] - a[1]) * toR, dLon = (b[0] - a[0]) * toR;
-    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * toR) * Math.cos(b[1] * toR) * Math.sin(dLon / 2) ** 2;
+    const R = 6371000, t = Math.PI / 180;
+    const x = Math.sin((b[1] - a[1]) * t / 2) ** 2 + Math.cos(a[1] * t) * Math.cos(b[1] * t) * Math.sin((b[0] - a[0]) * t / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(x));
   }
 
-  /* 역에 서는 노선들: 이름이 같고 600m 안에 정차 지점이 있는 노선 */
-  function linesAt(name, lngLat) {
+  /* 이름이 같은 가장 가까운 역 (없으면 400m 안의 가장 가까운 역) */
+  function findStation(name, lngLat) {
+    if (!metro) return -1;
     const target = cleanName(name);
-    const byLine = new Map();
-    for (const r of rels.values()) {
-      for (const id of [...r.stops, ...r.platforms]) {
-        const n = nodes.get(id);
-        if (!n || cleanName(n.name) !== target) continue;
-        if (distM([n.lon, n.lat], lngLat) > 600) continue;
-        const k = lineKey(r.tags);
-        const cur = byLine.get(k);
-        if (!cur || r.stops.length > cur.stops.length) byLine.set(k, r);
-        break;
-      }
-    }
-    return [...byLine.values()];
-  }
-
-  function stopNames(r) {
-    const out = [];
-    for (const id of (r.stops.length ? r.stops : r.platforms)) {
-      const n = nodes.get(id);
-      if (!n || !n.name) continue;
-      const nm = cleanName(n.name);
-      if (out.length && out[out.length - 1].name === nm) continue;
-      out.push({ name: nm, lngLat: [n.lon, n.lat] });
-    }
-    return out;
-  }
-
-  function transfersAt(name, except) {
-    const set = new Map();
-    for (const r of rels.values()) {
-      const k = lineKey(r.tags);
-      if (k === except || set.has(k)) continue;
-      if (r.stops.some((id) => cleanName(nodes.get(id)?.name) === name)) set.set(k, r.tags);
-    }
-    return [...set.values()];
+    let best = -1, bestD = Infinity, near = -1, nearD = 400;
+    metro.stations.forEach((s, i) => {
+      const d = distM([s[1], s[2]], lngLat);
+      if (s[0] === target && d < 2000 && d < bestD) { best = i; bestD = d; }
+      if (d < nearD) { near = i; nearD = d; }
+    });
+    return best >= 0 ? best : near;
   }
 
   /* ---------- 패널 ---------- */
 
   const sheet = () => $('tsheet');
+  let liveTimer = 0;
+
   function openSheet(html) {
     if (window.rvHideRoadSheet) window.rvHideRoadSheet();
     const s = sheet();
     s.querySelector('.tbody').innerHTML = html;
     s.hidden = false;
     s.querySelector('.tbody').scrollTop = 0;
+    bindSheet();
   }
   function closeSheet() {
     const s = sheet();
@@ -286,53 +151,42 @@ out;`;
   }
   window.rvCloseTransit = closeSheet;
 
-  const badge = (t) => `<span class="lb" style="--c:${esc(relColor(t))}">${esc(lineName(t))}</span>`;
+  const badge = (L) => `<span class="lb" style="--c:${esc(L.color)}" title="${esc(L.name)}">${esc(L.name)}</span>`;
 
-  let liveTimer = 0;
-
-  function showStation(name, lngLat, tries = 0) {
-    const lines = linesAt(name, lngLat);
-    const loading = !lines.length && (pendingCells.size > 0 || tries === 0);
-    let html = `<div class="kind"><span class="chip sub">지하철역</span></div>
-      <h2>${esc(cleanName(name))}역</h2>`;
+  async function showStation(name, lngLat) {
+    await loadMetro();
+    const si = findStation(name, lngLat);
+    const lines = si >= 0 ? [...(stationLines.get(si) || [])].map((i) => metro.lines[i]) : [];
+    const title = si >= 0 ? metro.stations[si][0] : cleanName(name);
+    let html = `<div class="kind"><span class="chip sub">지하철역</span></div><h2>${esc(title)}역</h2>`;
     if (!lines.length) {
-      html += loading
-        ? '<p class="muted">노선 정보를 불러오는 중…</p>'
-        : '<p class="muted">이 역의 노선 정보를 찾지 못했어요. (OpenStreetMap 데이터 기준)</p>';
+      html += '<div id="osmlines"><p class="muted">노선 정보를 찾는 중…</p></div>';
     } else {
-      html += `<div class="badges">${lines.map((r) => badge(r.tags)).join('')}</div>`;
-      html += '<div id="live" class="live"></div>';
-      for (const r of lines) html += diagram(r, cleanName(name));
+      html += `<div class="badges">${lines.map(badge).join('')}</div><div id="live" class="live"></div>`;
+      for (const L of lines) html += diagram(L, si);
     }
     html += `<div class="actions"><button type="button" class="primary" data-act="network">전체 노선도 보기</button></div>
       <p class="src">노선: © OpenStreetMap 기여자</p>`;
     openSheet(html);
-    bindSheet();
-    if (lines.length) startLive(cleanName(name), lines);
-    if (loading && tries < 6) {
-      loadView();
-      setTimeout(() => { if (!sheet().hidden) showStation(name, lngLat, tries + 1); }, 1500);
-    }
+    if (lines.length) startSubwayLive(title);
+    else osmStationLines(name, lngLat);
   }
 
-  function diagram(r, current) {
-    const stops = stopNames(r);
-    const i = stops.findIndex((s) => s.name === current);
-    if (i < 0) return '';
-    const color = esc(relColor(r.tags));
-    const first = stops[0].name, last = stops[stops.length - 1].name;
-    const items = stops.map((s, j) => {
-      const tr = j === i ? [] : transfersAt(s.name, lineKey(r.tags));
-      return `<li class="${j === i ? 'here' : ''}">
-        <button type="button" data-stop="${esc(s.name)}" data-lng="${s.lngLat[0]}" data-lat="${s.lngLat[1]}">
-          <span class="dot"></span><span class="nm">${esc(s.name)}</span>
-          ${tr.length ? `<span class="tr">${tr.slice(0, 3).map((t) => `<i style="--c:${esc(relColor(t))}"></i>`).join('')}</span>` : ''}
-        </button></li>`;
+  /* 노선 하나의 일렬 노선도. 갈래가 여러 개면 이 역이 있는 가장 긴 갈래 */
+  function diagram(L, si) {
+    const seq = L.v.filter((v) => si < 0 || v.includes(si)).sort((a, b) => b.length - a.length)[0] || L.v[0];
+    const here = seq.indexOf(si);
+    const items = seq.map((s, j) => {
+      const others = [...(stationLines.get(s) || [])].map((i) => metro.lines[i]).filter((o) => o !== L);
+      return `<li class="${j === here ? 'here' : ''}"><button type="button" data-st="${s}">
+        <span class="dot"></span><span class="nm">${esc(metro.stations[s][0])}</span>
+        ${others.length ? `<span class="tr">${others.slice(0, 4).map((o) => `<i style="--c:${esc(o.color)}" title="${esc(o.name)}"></i>`).join('')}</span>` : ''}
+      </button></li>`;
     }).join('');
-    return `<section class="diag" style="--c:${color}">
-      <h3>${badge(r.tags)} <span class="muted">${esc(first)} ↔ ${esc(last)} · ${stops.length}개 역</span></h3>
-      <ol class="rail" data-here="${i}">${items}</ol>
-    </section>`;
+    const ends = `${metro.stations[seq[0]][0]} ↔ ${metro.stations[seq[seq.length - 1]][0]}`;
+    return `<section class="diag" style="--c:${esc(L.color)}">
+      <h3>${badge(L)} <span class="muted">${esc(ends)} · ${seq.length}개 역</span></h3>
+      <ol class="rail">${items}</ol></section>`;
   }
 
   function bindSheet() {
@@ -341,18 +195,47 @@ out;`;
       const here = ol.querySelector('li.here');
       if (here) ol.scrollLeft = here.offsetLeft - ol.clientWidth / 2 + here.clientWidth / 2;
     });
-    s.querySelectorAll('[data-stop]').forEach((b) => b.addEventListener('click', () => {
-      const ll = [Number(b.dataset.lng), Number(b.dataset.lat)];
-      map().flyTo({ center: ll, zoom: Math.max(map().getZoom(), 15) });
-      showStation(b.dataset.stop, ll);
+    s.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.st);
+      const p = ll(i);
+      map().flyTo({ center: p, zoom: Math.max(map().getZoom(), 14.5) });
+      showStation(metro.stations[i][0], p);
     }));
     s.querySelectorAll('[data-act=network]').forEach((b) => b.addEventListener('click', () => setNetwork(true)));
     s.querySelectorAll('[data-act=network-off]').forEach((b) => b.addEventListener('click', () => setNetwork(false)));
+    s.querySelectorAll('[data-line]').forEach((b) => b.addEventListener('click', () => showLine(Number(b.dataset.line))));
+  }
+
+  /* 해외 등 미리 만든 데이터에 없는 역: OpenStreetMap에서 바로 조회 */
+  async function osmStationLines(name, lngLat) {
+    const box = $('osmlines');
+    const q = `[out:json][timeout:25];
+node(around:500,${lngLat[1]},${lngLat[0]})["railway"~"^(stop|station|halt)$"]->.s;
+node(around:500,${lngLat[1]},${lngLat[0]})["public_transport"="stop_position"]->.p;
+rel(bn.s)["type"="route"]["route"~"^(subway|light_rail|monorail|train|tram)$"]->.a;
+rel(bn.p)["type"="route"]["route"~"^(subway|light_rail|monorail|train|tram)$"]->.b;
+(.a;.b;);
+out tags;`;
+    try {
+      const res = await fetch(OVERPASS, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+      if (!res.ok) throw new Error(res.status);
+      const d = await res.json();
+      const seen = new Map();
+      for (const e of d.elements) {
+        const t = e.tags || {};
+        const nm = t.ref || (t.name || '').split(/[:(]/)[0].trim();
+        if (nm && !seen.has(nm)) seen.set(nm, { name: nm, color: /^#?[0-9a-f]{6}$/i.test(t.colour || '') ? (t.colour.startsWith('#') ? t.colour : '#' + t.colour) : '#5b6470' });
+      }
+      if (!box) return;
+      box.innerHTML = seen.size
+        ? `<div class="badges">${[...seen.values()].map(badge).join('')}</div><p class="muted small">노선도는 한국 도시철도만 제공돼요.</p>`
+        : '<p class="muted">이 역의 노선 정보를 찾지 못했어요.</p>';
+    } catch (e) {
+      if (box) box.innerHTML = '<p class="muted">노선 정보를 불러오지 못했어요. 공개 지도 서버가 바쁠 수 있어요.</p>';
+    }
   }
 
   /* ---------- 전체 노선도 ---------- */
-
-  let networkMode = false;
 
   function setNetwork(on) {
     networkMode = on;
@@ -361,49 +244,43 @@ out;`;
     const st = m.getSource('rv-net-stations');
     if (st) st.setData(on ? stationFeatures() : { type: 'FeatureCollection', features: [] });
     if (!on) { closeSheet(); return; }
+    loadMetro().then(() => {
+      /* 지금 보이는 곳과 가장 가까운 도시권으로 맞춤 */
+      const c = m.getCenter();
+      const near = metro.lines.map((L, i) => {
+        const pts = L.v.flat().map(ll);
+        const d = Math.min(...pts.map((p) => distM(p, [c.lng, c.lat])));
+        return { L, i, d, pts };
+      }).filter((x) => x.d < 60000);
+      const list = near.length ? near : metro.lines.map((L, i) => ({ L, i, pts: L.v.flat().map(ll) }));
+      const all = list.flatMap((x) => x.pts).filter((p) => !near.length || distM(p, [c.lng, c.lat]) < 80000);
+      const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+      m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
+        { padding: { top: 70, bottom: window.innerWidth < 700 ? Math.round(window.innerHeight * 0.45) : 40, left: window.innerWidth < 700 ? 20 : 470, right: 30 }, maxZoom: 13, duration: 900 });
+      list.sort((a, b) => String(a.L.name).localeCompare(String(b.L.name), 'ko', { numeric: true }));
+      openSheet(`<div class="kind"><span class="chip sub">전체 노선도</span></div>
+        <h2>노선 ${list.length}개</h2>
+        <p class="muted">노선을 누르면 역 목록이 나와요.</p>
+        <div class="lines">${list.map(({ L, i }) => {
+          const v = L.v.slice().sort((a, b) => b.length - a.length)[0];
+          return `<button type="button" class="lineitem" data-line="${i}">${badge(L)}
+            <span class="muted">${esc(metro.stations[v[0]][0])} ↔ ${esc(metro.stations[v[v.length - 1]][0])}</span></button>`;
+        }).join('')}</div>
+        <div class="actions"><button type="button" data-act="network-off">노선도 끄기</button></div>
+        <p class="src">노선: © OpenStreetMap 기여자</p>`);
+    });
+  }
 
-    const groups = new Map();
-    for (const r of rels.values()) {
-      const k = lineKey(r.tags);
-      const cur = groups.get(k);
-      if (!cur || r.stops.length > cur.stops.length) groups.set(k, r);
-    }
-    const list = [...groups.values()].filter((r) => r.stops.length > 1)
-      .sort((a, b) => (a.tags.route === 'train') - (b.tags.route === 'train') ||
-        String(lineName(a.tags)).localeCompare(String(lineName(b.tags)), 'ko', { numeric: true }));
-
-    let minX = 180, minY = 90, maxX = -180, maxY = -90;
-    for (const r of list) for (const id of r.stops) {
-      const n = nodes.get(id);
-      if (!n) continue;
-      minX = Math.min(minX, n.lon); maxX = Math.max(maxX, n.lon);
-      minY = Math.min(minY, n.lat); maxY = Math.max(maxY, n.lat);
-    }
-    if (list.length) m.fitBounds([[minX, minY], [maxX, maxY]], { padding: { top: 80, bottom: 260, left: 30, right: 30 }, maxZoom: 13 });
-
-    openSheet(`<div class="kind"><span class="chip sub">전체 노선도</span></div>
-      <h2>노선 ${list.length}개</h2>
-      <p class="muted">지금 불러온 지역의 노선이에요. 지도를 옮기면 주변 노선이 더 불러와져요.</p>
-      <div class="lines">${list.map((r) => {
-        const st = stopNames(r);
-        return `<button type="button" class="lineitem" data-line="${esc(r.id)}">${badge(r.tags)}
-          <span class="muted">${esc(st[0]?.name || '')} ↔ ${esc(st[st.length - 1]?.name || '')}</span></button>`;
-      }).join('') || '<p class="muted">아직 불러온 노선이 없어요. 도시를 확대해 보세요.</p>'}</div>
-      <div class="actions"><button type="button" data-act="network-off">노선도 끄기</button></div>
-      <p class="src">노선: © OpenStreetMap 기여자</p>`);
-    bindSheet();
-    sheet().querySelectorAll('[data-line]').forEach((b) => b.addEventListener('click', () => {
-      const r = rels.get(Number(b.dataset.line));
-      const st = stopNames(r);
-      if (!st.length) return;
-      const mid = st[Math.floor(st.length / 2)];
-      sheet().querySelector('.tbody').insertAdjacentHTML('beforeend', '');
-      openSheet(`<div class="kind"><span class="chip sub">노선</span></div>
-        <h2>${esc(lineName(r.tags))}</h2>
-        ${diagram(r, mid.name).replace('class="here"', '')}
-        <div class="actions"><button type="button" data-act="network">전체 노선도로</button><button type="button" data-act="network-off">노선도 끄기</button></div>`);
-      bindSheet();
-    }));
+  function showLine(i) {
+    const L = metro.lines[i];
+    const pts = L.v.flat().map(ll);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    map().fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
+      { padding: { top: 70, bottom: window.innerWidth < 700 ? Math.round(window.innerHeight * 0.45) : 40, left: window.innerWidth < 700 ? 20 : 470, right: 30 }, maxZoom: 14, duration: 800 });
+    openSheet(`<div class="kind"><span class="chip sub">노선</span></div>
+      <h2>${esc(L.name)}</h2>
+      ${L.v.slice().sort((a, b) => b.length - a.length).map((seq) => diagram({ ...L, v: [seq] }, -1).replace(/<section class="diag"/, '<section class="diag"')).join('')}
+      <div class="actions"><button type="button" data-act="network">전체 노선도로</button><button type="button" data-act="network-off">노선도 끄기</button></div>`);
   }
 
   /* ---------- 버스 정류장 ---------- */
@@ -414,27 +291,24 @@ out;`;
       <div id="live" class="live"></div>
       <div id="busroutes"><p class="muted">정차하는 버스를 찾는 중…</p></div>
       <p class="src">노선: © OpenStreetMap 기여자</p>`);
-    bindSheet();
     startBusLive(name, lngLat);
     const [lng, lat] = lngLat;
     const q = `[out:json][timeout:25];
 (
   node(around:35,${lat},${lng})["highway"="bus_stop"];
-  node(around:35,${lat},${lng})["public_transport"="platform"]["bus"="yes"];
-  way(around:35,${lat},${lng})["public_transport"="platform"];
+  node(around:35,${lat},${lng})["public_transport"="platform"];
 )->.s;
 rel(bn.s)["type"="route"]["route"~"^(bus|trolleybus|minibus)$"];
-out tags;
-rel(bw.s)["type"="route"]["route"~"^(bus|trolleybus|minibus)$"];
 out tags;`;
     try {
-      const data = await overpass(q);
+      const res = await fetch(OVERPASS, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+      if (!res.ok) throw new Error(res.status);
+      const data = await res.json();
       const seen = new Map();
       for (const el of data.elements) {
         const t = el.tags || {};
         const ref = t.ref || t.name;
-        if (!ref || seen.has(ref)) continue;
-        seen.set(ref, t);
+        if (ref && !seen.has(ref)) seen.set(ref, t);
       }
       const list = [...seen.values()].sort((a, b) => String(a.ref || a.name).localeCompare(String(b.ref || b.name), 'ko', { numeric: true }));
       const box = $('busroutes');
@@ -442,40 +316,37 @@ out tags;`;
       box.innerHTML = list.length
         ? `<h3>정차하는 버스 ${list.length}개</h3><div class="buses">${list.map((t) =>
             `<span class="bb" style="--c:${esc(busColor(t))}" title="${esc(t.name || '')}">${esc(t.ref || t.name)}</span>`).join('')}</div>`
-        : '<p class="muted">이 정류장의 버스 노선이 지도 데이터에 없어요. 실시간 정보를 연결하면 표시돼요.</p>';
+        : `<p class="muted">${cfg.proxy ? '지도 데이터에는 이 정류장의 노선이 없어요. 위 실시간 정보를 확인해 주세요.' : '이 정류장의 버스 노선이 지도 데이터에 없어요. 실시간 정보를 연결하면 표시돼요.'}</p>`;
     } catch (err) {
       const box = $('busroutes');
-      if (box) box.innerHTML = '<p class="muted">버스 노선을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.</p>';
+      if (box) box.innerHTML = '<p class="muted">버스 노선을 불러오지 못했어요. 공개 지도 서버가 바쁠 수 있어요.</p>';
     }
   }
 
   function busColor(t) {
     const c = t.colour || t.color;
-    if (c && /^#?[0-9a-f]{3,8}$/i.test(c)) return c.startsWith('#') ? c : '#' + c;
+    if (c && /^#?[0-9a-f]{6}$/i.test(c)) return c.startsWith('#') ? c : '#' + c;
     const ref = String(t.ref || '');
-    if (/^N/.test(ref)) return '#263c96';             // 심야
-    if (/^\d{4}$/.test(ref) && ref[0] === '9') return '#e60012'; // 광역
-    if (/^\d{4}$/.test(ref)) return '#53b332';        // 지선
-    if (/^\d{3}$/.test(ref)) return '#3d5bab';        // 간선
-    if (/^\d{2}$/.test(ref) || /[가-힣]/.test(ref)) return '#f2b70a'; // 순환·마을
+    if (/^N/.test(ref)) return '#263c96';
+    if (/^9\d{3}$/.test(ref) || /^M/.test(ref)) return '#e60012';
+    if (/^\d{4}$/.test(ref)) return '#53b332';
+    if (/^\d{3}$/.test(ref)) return '#3d5bab';
+    if (/^\d{1,2}$/.test(ref) || /[가-힣]/.test(ref)) return '#e3a600';
     return '#5b6470';
   }
 
   /* ---------- 실시간 (중계 서버가 설정됐을 때만) ---------- */
 
-  function startLive(station, lines) {
+  function liveLoop(box, url, render) {
     clearInterval(liveTimer);
-    const box = $('live');
     if (!box) return;
-    if (!cfg.proxy) {
-      box.innerHTML = '<p class="muted small">실시간 도착 정보는 준비 중이에요.</p>';
-      return;
-    }
+    if (!cfg.proxy) { box.innerHTML = '<p class="muted small">실시간 도착 정보는 곧 연결돼요.</p>'; return; }
     const run = async () => {
       try {
-        const res = await fetch(`${cfg.proxy}/subway/arrival?station=${encodeURIComponent(station)}`);
+        const res = await fetch(cfg.proxy + url);
         const data = await res.json();
-        renderSubwayLive(data);
+        if (data.error) throw new Error(data.error);
+        render(data.arrivals || []);
       } catch (e) {
         box.innerHTML = '<p class="muted small">실시간 정보를 불러오지 못했어요.</p>';
       }
@@ -484,37 +355,24 @@ out tags;`;
     liveTimer = setInterval(run, 30000);
   }
 
-  function renderSubwayLive(data) {
+  function startSubwayLive(station) {
     const box = $('live');
-    if (!box) return;
-    const list = (data && data.arrivals) || [];
-    if (!list.length) { box.innerHTML = '<p class="muted small">지금 들어오는 열차 정보가 없어요.</p>'; return; }
-    box.innerHTML = '<h3>실시간 도착</h3><ul class="arr">' + list.slice(0, 10).map((a) =>
-      `<li><span class="lb" style="--c:${esc(KR_COLORS[a.line] || '#7a8594')}">${esc(a.lineName)}</span>
-       <span class="dir">${esc(a.direction)}</span><b>${esc(a.message)}</b></li>`).join('') + '</ul>';
+    liveLoop(box, `/subway/arrival?station=${encodeURIComponent(station)}`, (list) => {
+      if (!list.length) { box.innerHTML = '<p class="muted small">지금 들어오는 열차 정보가 없어요. (실시간은 수도권만)</p>'; return; }
+      const color = (a) => (metro.lines.find((L) => L.name === a.lineName) || {}).color || '#7a8594';
+      box.innerHTML = '<h3>실시간 도착</h3><ul class="arr">' + list.slice(0, 10).map((a) =>
+        `<li><span class="lb" style="--c:${esc(color(a))}">${esc(a.lineName)}</span><span class="dir">${esc(a.direction)}</span><b>${esc(a.message)}</b></li>`).join('') + '</ul>';
+    });
   }
 
   function startBusLive(name, lngLat) {
-    clearInterval(liveTimer);
     const box = $('live');
-    if (!box) return;
-    if (!cfg.proxy) { box.innerHTML = '<p class="muted small">실시간 도착 정보는 준비 중이에요.</p>'; return; }
-    const run = async () => {
-      try {
-        const res = await fetch(`${cfg.proxy}/bus/arrival?lat=${lngLat[1]}&lng=${lngLat[0]}&name=${encodeURIComponent(name || '')}`);
-        const data = await res.json();
-        const list = data.arrivals || [];
-        box.innerHTML = list.length
-          ? '<h3>실시간 도착</h3><ul class="arr">' + list.slice(0, 15).map((a) =>
-              `<li><span class="bb" style="--c:${esc(busColor({ ref: a.route }))}">${esc(a.route)}</span>
-               <b>${esc(a.message)}</b>${a.second ? `<span class="dir">${esc(a.second)}</span>` : ''}</li>`).join('') + '</ul>'
-          : '<p class="muted small">지금 들어오는 버스 정보가 없어요.</p>';
-      } catch (e) {
-        box.innerHTML = '<p class="muted small">실시간 정보를 불러오지 못했어요.</p>';
-      }
-    };
-    run();
-    liveTimer = setInterval(run, 30000);
+    liveLoop(box, `/bus/arrival?lat=${lngLat[1]}&lng=${lngLat[0]}`, (list) => {
+      box.innerHTML = list.length
+        ? '<h3>실시간 도착</h3><ul class="arr">' + list.slice(0, 20).map((a) =>
+            `<li><span class="bb" style="--c:${esc(busColor({ ref: a.route }))}">${esc(a.route)}</span><b>${esc(a.message)}</b>${a.second ? `<span class="dir">${esc(a.second)}</span>` : ''}</li>`).join('') + '</ul>'
+        : '<p class="muted small">지금 들어오는 버스 정보가 없어요.</p>';
+    });
   }
 
   /* ---------- 클릭 ---------- */
@@ -522,20 +380,20 @@ out tags;`;
   (window.rvOnClick = window.rvOnClick || []).push((e) => {
     const m = map();
     const pt = e.point;
-    const box = [[pt.x - 10, pt.y - 10], [pt.x + 10, pt.y + 10]];
-    const layers = ['rv-tr-station', 'rv-tr-station-label', 'rv-tr-bus', 'rv-tr-bus-label', 'rv-net-station'].filter((id) => m.getLayer(id));
-    const hits = m.queryRenderedFeatures(box, { layers });
+    const layers = ['rv-tr-station', 'rv-tr-station-label', 'rv-net-station', 'rv-net-station-label', 'rv-tr-bus', 'rv-tr-bus-label'].filter((id) => m.getLayer(id));
+    const hits = m.queryRenderedFeatures([[pt.x - 10, pt.y - 10], [pt.x + 10, pt.y + 10]], { layers });
     if (!hits.length) return false;
     const f = hits.find((h) => h.layer.id.includes('station')) || hits[0];
     const p = f.properties;
-    const ll = f.geometry.type === 'Point' ? f.geometry.coordinates : [e.lngLat.lng, e.lngLat.lat];
-    if (f.layer.id.includes('station')) showStation(p['name:ko'] || p.name, ll);
-    else showBusStop(p['name:ko'] || p.name, ll);
+    const pos = f.geometry.type === 'Point' ? f.geometry.coordinates : [e.lngLat.lng, e.lngLat.lat];
+    const nm = p['name:ko'] || p.name;
+    if (f.layer.id.includes('station')) showStation(nm, pos);
+    else showBusStop(nm, pos);
     return true;
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const c = $('tclose');
-    if (c) c.addEventListener('click', () => { if (networkMode) setNetwork(false); else closeSheet(); });
-  });
+  const c = $('tclose');
+  if (c) c.addEventListener('click', () => { if (networkMode) setNetwork(false); else closeSheet(); });
+
+  window.rvTransit = { showStation, setNetwork, loadMetro };
 })();
