@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>리얼리티뷰 지도</title>
+<meta name="description" content="전 세계 도로와 인도를 골라 테슬라 리얼리티뷰처럼 실제 같은 3D로 보는 지도">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="지도"></div>
+
+<header id="top">
+  <form id="search" role="search" autocomplete="off">
+    <input id="q" type="search" placeholder="장소, 주소 검색 (예: 강남역, Shibuya)" aria-label="장소 검색" enterkeyhint="search">
+    <button type="submit" aria-label="검색">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </form>
+  <ul id="results" hidden></ul>
+</header>
+
+<div id="tools">
+  <button id="theme" type="button" aria-label="지도 테마 바꾸기" title="낮/밤 지도">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="currentColor"/></svg>
+  </button>
+  <button id="tilt" type="button" aria-label="3D 기울이기" title="3D 보기">3D</button>
+</div>
+
+<div id="hint">도로나 인도를 누르면 리얼리티뷰로 볼 수 있어요</div>
+
+<section id="sheet" hidden aria-live="polite">
+  <button id="close" type="button" aria-label="닫기">×</button>
+  <div class="kind"><span id="kind"></span><span id="cls"></span></div>
+  <h2 id="name"></h2>
+  <p id="meta"></p>
+  <div class="actions">
+    <button id="rv" type="button" class="primary">리얼리티뷰로 보기</button>
+  </div>
+  <p id="note"></p>
+</section>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
