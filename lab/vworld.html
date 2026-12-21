@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비교 시험: 브이월드 3D</title>
+<link rel="stylesheet" href="lab.css">
+<script src="../config.js"></script>
+<script src="places.js"></script>
+<script>
+  // 브이월드 스크립트는 페이지를 읽는 도중에 붙어야 동작해요
+  document.write('<script src="https://map.vworld.kr/js/webglMapInit.js.do?version=3.0&apiKey=' + RV_CONFIG.vworldKey + '"><\/script>');
+</script>
+</head>
+<body>
+<div id="vmap" style="position:fixed;inset:0"></div>
+<div class="bar"><b>브이월드 3D</b> <span id="place"></span> <span id="state"></span></div>
+<div class="btns" id="btns"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const P = RV_PLACES[q.get('place') || 'gangnam'] || RV_PLACES.gangnam;
+  let viewKey = q.get('view') || 'tesla';
+  document.getElementById('place').textContent = P.name;
+  const map = new vw.Map();
+  map.setOption({
+    mapId: 'vmap',
+    initPosition: new vw.CameraPosition(new vw.CoordZ(P.lng, P.lat - 0.004, 600), new vw.Direction(P.heading, -35, 0)),
+    logo: true, navigation: true
+  });
+  map.start();
+  function setView(k) {
+    viewKey = k;
+    const V = RV_VIEWS[k];
+    const viewer = window.ws3d && ws3d.viewer;
+    if (!viewer) return;
+    const h = P.heading * Math.PI / 180;
+    const lat = P.lat - (V.back * Math.cos(h)) / 111320;
+    const lng = P.lng - (V.back * Math.sin(h)) / (111320 * Math.cos(P.lat * Math.PI / 180));
+    const carto = Cesium.Cartographic.fromDegrees(P.lng, P.lat);
+    const g = viewer.scene.globe.getHeight(carto) || 30;
+    viewer.camera.setView({
+      destination: Cesium.Cartesian3.fromDegrees(lng, lat, g + V.up),
+      orientation: { heading: h, pitch: Cesium.Math.toRadians(V.pitch), roll: 0 }
+    });
+    document.querySelectorAll('#btns button').forEach((b) => b.classList.toggle('on', b.dataset.v === k));
+  }
+  for (const [k, V] of Object.entries(RV_VIEWS)) {
+    const b = document.createElement('button'); b.textContent = V.name; b.dataset.v = k; b.onclick = () => setView(k);
+    document.getElementById('btns').appendChild(b);
+  }
+  let tries = 0;
+  const t = setInterval(() => { if (window.ws3d && ws3d.viewer) { setView(viewKey); if (++tries > 4) clearInterval(t); } }, 1500);
+  window.lab = { setView, map };
+</script>
+</body>
+</html>

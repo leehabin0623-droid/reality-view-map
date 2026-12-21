@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>실사 3D 비교 시험</title><link rel="stylesheet" href="lab.css"></head>
+<body>
+<div class="grid">
+  <iframe id="a" title="브이월드 3D" allow="fullscreen"></iframe>
+  <iframe id="b" title="Google 실사 3D" allow="fullscreen"></iframe>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const place = q.get('place') || 'gangnam', view = q.get('view') || 'tesla';
+  document.getElementById('a').src = (place === 'gangnam' ? 'vworld.html' : 'google3d.html') + `?place=${place === 'gangnam' ? 'gangnam' : place}&view=${view}`;
+  document.getElementById('b').src = `google3d.html?place=${place === 'gangnam' ? 'gangnam' : 'times'}&view=${view}`;
+</script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비교 시험: Google 실사 3D</title>
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="bar"><b>Google 실사 3D</b> <span id="place"></span> <span id="state">불러오는 중…</span></div>
+<div class="btns" id="btns"></div>
+<div class="attr" id="attr"></div>
+<script src="../config.js"></script>
+<script src="places.js"></script>
+<script type="importmap">{"imports":{"three":"../vendor/three/three.module.js","three/addons/":"../vendor/three/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { TilesRenderer, EnvironmentControls } from '../vendor/3d-tiles-renderer/index.three.js';
+import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, ReorientationPlugin, TileCompressionPlugin, TilesFadePlugin, UpdateOnChangePlugin } from '../vendor/3d-tiles-renderer/index.three-plugins.js';
+
+const q = new URLSearchParams(location.search);
+const P = RV_PLACES[q.get('place') || 'gangnam'] || RV_PLACES.gangnam;
+let viewKey = q.get('view') || 'tesla';
+document.getElementById('place').textContent = P.name;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#bcd3ea');
+const camera = new THREE.PerspectiveCamera(55, 1, 1, 40000);
+
+const draco = new DRACOLoader().setDecoderPath('../vendor/three/addons/libs/draco/gltf/');
+const tiles = new TilesRenderer();
+tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: RV_CONFIG.cesiumIonToken, assetId: '2275207', autoRefreshToken: true }));
+tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
+tiles.registerPlugin(new TileCompressionPlugin());
+tiles.registerPlugin(new TilesFadePlugin());
+tiles.registerPlugin(new UpdateOnChangePlugin());
+tiles.registerPlugin(new ReorientationPlugin({ lat: P.lat * THREE.MathUtils.DEG2RAD, lon: P.lng * THREE.MathUtils.DEG2RAD, height: 0, recenter: true }));
+tiles.errorTarget = 6;
+tiles.setCamera(camera);
+tiles.setResolutionFromRenderer(camera, renderer);
+scene.add(tiles.group);
+// 타일 안에서도 조작되도록 장면 전체를 기준으로
+
+const controls = new EnvironmentControls(scene, camera, renderer.domElement);
+controls.enableDamping = true;
+
+
+let ground = null;
+const ray = new THREE.Raycaster();
+function findGround() {
+  ray.set(new THREE.Vector3(0, 3000, 0), new THREE.Vector3(0, -1, 0));
+  const hit = ray.intersectObject(tiles.group, true)[0];
+  return hit ? hit.point.y : null;
+}
+function setView(k) {
+  viewKey = k;
+  const V = RV_VIEWS[k], h = P.heading * THREE.MathUtils.DEG2RAD;
+  const g = ground ?? 0;
+  // 북쪽 = -z, 동쪽 = +x
+  const fx = Math.sin(h), fz = -Math.cos(h);
+  camera.position.set(-fx * V.back, g + V.up, -fz * V.back);
+  const look = new THREE.Vector3(0, g + V.up + Math.tan(V.pitch * THREE.MathUtils.DEG2RAD) * V.back, 0);
+  camera.lookAt(look);
+  document.querySelectorAll('#btns button').forEach((b) => b.classList.toggle('on', b.dataset.v === k));
+}
+for (const [k, V] of Object.entries(RV_VIEWS)) {
+  const b = document.createElement('button'); b.textContent = V.name; b.dataset.v = k; b.onclick = () => setView(k);
+  document.getElementById('btns').appendChild(b);
+}
+setView(viewKey);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  tiles.setResolutionFromRenderer(camera, renderer);
+}
+addEventListener('resize', resize); resize();
+
+tiles.addEventListener('load-error', (e) => { document.getElementById('state').textContent = '불러오기 오류: ' + (e.error && e.error.message || ''); console.error(e.error); });
+let t0 = performance.now();
+function loop() {
+  requestAnimationFrame(loop);
+  controls.update();
+  camera.updateMatrixWorld();
+  tiles.update();
+  if (ground === null && performance.now() - t0 > 1500) {
+    const g = findGround();
+    if (g !== null) { ground = g; setView(viewKey); }
+  }
+  const st = tiles.stats || {};
+  document.getElementById('state').textContent = (tiles.loadProgress < 1 ? `불러오는 중 ${Math.round(tiles.loadProgress * 100)}%` : '다 불러옴');
+  const at = tiles.getAttributions ? tiles.getAttributions() : [];
+  document.getElementById('attr').textContent = at.map((a) => a.value).filter((v) => typeof v === 'string').join(' · ');
+  renderer.render(scene, camera);
+}
+scene.add(new THREE.AmbientLight('#ffffff', 3));
+window.lab = { tiles, camera, setView, get ground() { return ground; } };
+loop();
+</script>
+</body>
+</html>
