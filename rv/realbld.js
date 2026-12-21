@@ -18,9 +18,9 @@ const D2R = Math.PI / 180;
 
 // 화질별: 얼마나 멀리까지 받을지(m), 얼마나 자세히(화면 오차 px), 메모리 한도
 const QS = {
-  high: { far: 900, err: 16, bytes: 1.0 * 2 ** 30 },
-  mid: { far: 650, err: 24, bytes: 0.6 * 2 ** 30 },
-  low: { far: 450, err: 36, bytes: 0.35 * 2 ** 30 }
+  high: { far: 750, err: 20, bytes: 1.2 * 2 ** 30 },
+  mid: { far: 550, err: 28, bytes: 0.7 * 2 ** 30 },
+  low: { far: 400, err: 40, bytes: 0.4 * 2 ** 30 }
 };
 // 시간대별 사진 밝기 (사진에는 이미 햇빛이 찍혀 있어서 조명 없이 색만 조절)
 const TINT = { day: '#ffffff', sunset: '#f0cfb6', night: '#6a7392' };

@@ -546,11 +546,13 @@ function loadTile(t) {
 }
 
 /* ---------- 실사 건물 (브이월드) ---------- */
-function realShown() { return !!(S.real && S.realOn && S.real.st.near > 0); }
+// 실사 건물이 실제로 화면에 올라온 뒤에만 그린 건물을 숨겨요 (불러오는 동안 빈 거리 방지)
+function realShown() { return !!(S.real && S.realOn && S.real.st.tiles.visibleTiles.size > 0); }
 function tagBld(g) { g.traverse((o) => { if (o.material && R.bldMats.has(o.material)) o.userData.bld = true; }); }
 function setBldVis(g, v) { g.traverse((o) => { if (o.userData.bld) o.visible = v; }); }
 function applyReal() {
   const on = realShown();
+  S.realShown = on;
   for (const e of S.tiles.values()) if (e.group) setBldVis(e.group, !on);
   for (const l of S.lms || []) l.group.visible = !on;
   if (S.real) S.real.setVisible(S.realOn);
@@ -563,11 +565,10 @@ function applyReal() {
 async function startReal(sel, sid) {
   if (!inKorea(sel.lngLat)) return;
   try {
-    const mod = await import('./rv/realbld.js?v=3');
+    const mod = await import('./rv/realbld.js?v=4');
     if (sid !== session.id || !S.open) return;
     S.real = mod.createRealBuildings({
       renderer: R.renderer, camera: R.camera, origin: sel.lngLat, O: S.O, timeKey: S.timeKey, quality: S.quality,
-      onBaked: (st) => { if (st.near === 1 && sid === session.id) applyReal(); }
     });
     R.scene.add(S.real.group);
     applyReal();
@@ -952,7 +953,11 @@ function step(dt) {
   R.sun.position.set(c.x + sd.x * 500, Math.max(60, sd.y * 500), c.z + sd.z * 500);
   R.sky.position.copy(R.camera.position);
   R.stars.position.copy(R.camera.position);
-  if (S.real && S.realOn) S.real.update();
+  if (S.real && S.realOn) {
+    S.real.update();
+    const shown = realShown();
+    if (shown !== S.realShown) { S.realShown = shown; applyReal(); }
+  }
 }
 
 function render() {
