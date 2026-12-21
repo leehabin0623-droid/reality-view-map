@@ -227,10 +227,12 @@
 
   function showSheet(s) {
     const kind = $('kind');
-    kind.textContent = s.walk ? '인도·보행로' : '차도';
+    kind.textContent = s.walk ? '인도' : '차도';
     kind.className = s.walk ? 'walk' : '';
     $('cls').textContent = SUB_KO[s.subclass] || CLASS_KO[s.cls] || s.cls;
-    $('name').textContent = s.name || (s.walk ? '이름 없는 보행로' : '이름 없는 도로');
+    $('name').textContent = s.walk
+      ? (s.name ? `${s.name} 옆 ${SUB_KO[s.subclass] === '계단' ? '계단' : '보행로'}` : '이름 없는 보행로')
+      : (s.name || '이름 없는 도로');
     const bits = [];
     if (s.oneway) bits.push('일방통행');
     if (s.brunnel === 'bridge') bits.push('다리');
