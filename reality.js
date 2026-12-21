@@ -563,7 +563,7 @@ function applyReal() {
 async function startReal(sel, sid) {
   if (!inKorea(sel.lngLat)) return;
   try {
-    const mod = await import('./rv/realbld.js?v=2');
+    const mod = await import('./rv/realbld.js?v=3');
     if (sid !== session.id || !S.open) return;
     S.real = mod.createRealBuildings({
       renderer: R.renderer, camera: R.camera, origin: sel.lngLat, O: S.O, timeKey: S.timeKey, quality: S.quality,

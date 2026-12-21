@@ -23,7 +23,7 @@ const QS = {
   low: { far: 450, err: 36, bytes: 0.35 * 2 ** 30 }
 };
 // 시간대별 사진 밝기 (사진에는 이미 햇빛이 찍혀 있어서 조명 없이 색만 조절)
-const TINT = { day: '#ffffff', sunset: '#f0cfb6', night: '#3a4158' };
+const TINT = { day: '#ffffff', sunset: '#f0cfb6', night: '#6a7392' };
 
 /** 원점(위경도, 타원체 높이 h)에서 ECEF → 우리 좌표(x=동, y=위, z=남)로 가는 강체 변환 */
 function ecefToLocal(lng, lat, h) {
