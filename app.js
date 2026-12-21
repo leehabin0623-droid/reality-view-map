@@ -98,7 +98,12 @@
     ensure3DBuildings();
     addSelectionLayers();
     if (selection) drawSelection(selection);
+    for (const f of window.rvOnStyle || []) {
+      try { f(map, theme); } catch (err) { console.error(err); }
+    }
   });
+  window.rvVectorSource = vectorSourceId;
+  window.rvHideRoadSheet = () => clearSelection();
 
   /* ---------- 도로·인도 분류 ---------- */
 
@@ -187,6 +192,9 @@
   }
 
   function pick(e) {
+    for (const h of window.rvOnClick || []) {
+      if (h(e)) { clearSelection(); return; }
+    }
     if (map.getZoom() < PICK_MIN_ZOOM) {
       toast('도로를 고르려면 조금 더 확대해 주세요');
       return;
@@ -244,6 +252,7 @@
     $('note').textContent = $('rv').disabled
       ? '리얼리티뷰 화면은 다음 단계에서 연결돼요. 지금은 도로 선택까지 동작해요.'
       : '';
+    if (window.rvCloseTransit) window.rvCloseTransit();
     $('sheet').hidden = false;
   }
 
@@ -258,7 +267,8 @@
     if (map.getZoom() < PICK_MIN_ZOOM) { map.getCanvas().style.cursor = ''; return; }
     const pt = e.point;
     const hit = map.queryRenderedFeatures([[pt.x - 6, pt.y - 6], [pt.x + 6, pt.y + 6]])
-      .some((f) => f.sourceLayer === 'transportation' && !SKIP.has(f.properties.class));
+      .some((f) => (f.sourceLayer === 'transportation' && !SKIP.has(f.properties.class)) ||
+        (f.layer && f.layer.id.startsWith('rv-tr-')));
     map.getCanvas().style.cursor = hit ? 'pointer' : '';
   });
 
