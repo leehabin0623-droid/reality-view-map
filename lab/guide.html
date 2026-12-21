@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>길 안내 시제품 (브이월드 실사 3D)</title>
+<link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="guide.css">
+<script src="../config.js"></script>
+<script>
+  document.write('<script src="https://map.vworld.kr/js/webglMapInit.js.do?version=3.0&apiKey=' + RV_CONFIG.vworldKey + '"><\/script>');
+</script>
+</head>
+<body>
+<div id="vmap" style="position:fixed;inset:0"></div>
+<div id="g-card">
+  <div class="g-main"><div id="g-icon">⏳</div><div><div id="g-dist"></div><div id="g-text">실사 지도를 불러오는 중이에요…</div></div></div>
+  <div class="g-sub"><span id="g-left"></span><span id="g-src"></span></div>
+  <div class="g-prog"><div id="g-bar"></div></div>
+</div>
+<ol id="g-steps"></ol>
+<div id="g-pickhint">지도에서 가고 싶은 곳을 눌러 주세요</div>
+<div id="g-ctl">
+  <button id="g-play" class="big">▶ 따라가기</button>
+  <span class="seg"><button data-sp="1">1×</button><button data-sp="2" class="on">2×</button><button data-sp="4">4×</button></span>
+  <button id="g-dest">📍 목적지 바꾸기</button>
+  <button id="g-list">☰ 전체 안내</button>
+  <button id="g-voice">🔇 음성</button>
+  <button id="g-roads" class="on">도로 선명하게</button>
+</div>
+<script type="module" src="guide.js"></script>
+</body>
+</html>

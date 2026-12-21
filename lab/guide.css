@@ -1,0 +1,27 @@
+#g-card{position:fixed;left:12px;top:12px;z-index:20;width:min(440px,calc(100vw - 24px));background:rgba(14,18,26,.9);color:#fff;border-radius:18px;padding:14px 16px 10px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-family:system-ui,"Malgun Gothic",sans-serif}
+.g-main{display:flex;gap:14px;align-items:center}
+#g-icon{font-size:44px;line-height:1;width:56px;height:56px;display:grid;place-items:center;background:#1f6bff;border-radius:14px;flex:none}
+#g-dist{font-size:15px;color:#9cc0ff;font-weight:700}
+#g-text{font-size:21px;font-weight:700;line-height:1.3;word-break:keep-all}
+.g-sub{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;opacity:.75;margin-top:8px}
+.g-prog{height:4px;background:rgba(255,255,255,.15);border-radius:2px;margin-top:8px;overflow:hidden}
+#g-bar{height:100%;width:0;background:#1f6bff}
+#g-ctl{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:20;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:calc(100vw - 24px);font-family:system-ui,"Malgun Gothic",sans-serif}
+#g-ctl button{font:inherit;font-size:14px;color:#fff;background:rgba(14,18,26,.85);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:10px 12px;cursor:pointer}
+#g-ctl button.on{background:#2f7bff;border-color:#2f7bff}
+#g-ctl button.big{background:#1f6bff;font-weight:700;font-size:16px;padding:10px 18px}
+#g-ctl .seg{display:flex}
+#g-ctl .seg button{border-radius:0;padding:10px 10px}
+#g-ctl .seg button:first-child{border-radius:12px 0 0 12px}
+#g-ctl .seg button:last-child{border-radius:0 12px 12px 0}
+#g-steps{display:none;position:fixed;left:12px;top:150px;bottom:84px;z-index:19;width:min(440px,calc(100vw - 24px));overflow:auto;margin:0;padding:6px;list-style:none;background:rgba(14,18,26,.88);border-radius:16px;color:#fff;font-family:system-ui,"Malgun Gothic",sans-serif}
+body.showlist #g-steps{display:block}
+#g-steps li{display:flex;gap:10px;align-items:center;padding:9px 8px;border-radius:10px;cursor:pointer;font-size:14px}
+#g-steps li b{font-size:20px;width:28px;text-align:center}
+#g-steps li span{flex:1;word-break:keep-all}
+#g-steps li i{font-style:normal;opacity:.6;font-size:12px}
+#g-steps li.on{background:rgba(47,123,255,.35)}
+#g-pickhint{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:21;background:rgba(225,40,60,.92);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;pointer-events:none;font-family:system-ui,"Malgun Gothic",sans-serif}
+body.picking #g-pickhint{display:block}
+body.picking #vmap{cursor:crosshair}
+@media (max-width:600px){#g-text{font-size:18px}#g-icon{font-size:36px;width:48px;height:48px}#g-ctl button{font-size:13px;padding:9px 10px}}
