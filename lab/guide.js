@@ -15,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 let C = window.Cesium;
 const state = { route: null, playing: false, speed: 2, s: 0, last: 0, picking: false, voice: false, spoken: -1, heading: null, cam: null, tiles: new Map(), ents: [], roadsOn: true, roadEnts: [] };
 window.guide = state;
+state.follow = (snap) => followCam(snap);
 
 /* ---------- 좌표 ---------- */
 let O = START.slice();
@@ -315,7 +316,23 @@ function buildGuide(raw, data) {
       .filter((st) => !(/straight/.test(st.mod) && /continue|new name/.test(st.type)))
       .map((st) => ({ s: nearestS(M, cum, toM(st.ll)), mod: st.mod || 'straight', type: st.type, road: st.name }));
   } else turns = turnsFromShape(M, cum);
-  const xs = crossings(M, cum, data.roads);
+  // 오른쪽·왼쪽으로 크게 꺾었다 바로 다시 꺾는 곳 = 길 건너기 (지그재그)
+  turns.sort((a, b) => a.s - b.s);
+  const side = (m) => (/left/.test(m) ? -1 : /right/.test(m) ? 1 : 0);
+  const zig = [];
+  for (let i = 0; i + 1 < turns.length; i++) {
+    const a = turns[i], b = turns[i + 1];
+    if (b.s - a.s < 28 && side(a.mod) * side(b.mod) === -1 && !/slight/.test(a.mod + b.mod)) {
+      zig.push({ s: (a.s + b.s) / 2, a: a.s, b: b.s });
+      turns.splice(i, 2); i--;
+    }
+  }
+  const xs = crossings(M, cum, data.roads).filter((x) => !zig.some((z) => Math.abs(z.s - x.s) < 25));
+  for (const z of zig) {
+    const f = pointAt(M, cum, z.b);
+    xs.push({ s: z.s, dir: bearing(pointAt(M, cum, z.a), f), width: Math.max(10, Math.min(30, z.b - z.a)) });
+  }
+  xs.sort((a, b) => a.s - b.s);
   const used = new Set();
   const steps = [];
   const firstRoad = roadNameNear(data.names, toLL(pointAt(M, cum, 15)), 30);
@@ -338,7 +355,7 @@ function buildGuide(raw, data) {
     }
     const lm = landmarkNear(data.pois.filter((p) => !used.has(p.name)), toLL(pointAt(M, cum, x.s)), 35);
     if (lm) used.add(lm.name);
-    steps.push({ s: x.s - 4, icon: '🚸', text: `${lm ? lm.name + ' 앞 ' : ''}횡단보도를 건너세요. 초록불을 기다리세요`, cross: x });
+    steps.push({ s: Math.max(1, x.s - 4), icon: '🚸', text: `${lm ? lm.name + ' 앞 ' : ''}횡단보도로 길을 건너세요. 초록불을 기다리세요`, cross: x, lm });
   }
   const endLm = landmarkNear(data.pois, raw.pts[raw.pts.length - 1], 40);
   steps.push({ s: total, icon: '🏁', text: `도착했어요${endLm ? ` (${endLm.name} 근처)` : ''}` });
@@ -473,7 +490,7 @@ function drawRoads(G, data) {
     if (!w || r.bridge) continue;
     const M = r.pts.map(toM);
     if (!M.some((m) => G.M.some((g) => Math.abs(g[0] - m[0]) < 150 && Math.abs(g[1] - m[1]) < 150))) continue;
-    groundPoly(state.roadEnts, ribbon(M, w), C.Color.fromCssColorString('#3b3e44').withAlpha(0.78), 0);
+    groundPoly(state.roadEnts, ribbon(M, w), C.Color.fromCssColorString('#3b3e44').withAlpha(0.7), 0);
     if (w >= 12) { // 가운데 노란 겹선
       groundPoly(state.roadEnts, ribbon(M, 0.6), C.Color.fromCssColorString('#f2c230').withAlpha(0.9), 1);
     }
@@ -576,6 +593,8 @@ async function plan(a, b) {
   $('g-src').textContent = `경로: ${G.src} · ${fmtD(G.total)}`;
   followCam(true);
   setPlaying(false);
+  let n = 0;
+  const again = setInterval(() => { if (state.playing || state.touched || ++n > 5) { clearInterval(again); return; } followCam(true); }, 1200);
 }
 
 /* ---------- 시작 ---------- */
@@ -599,7 +618,7 @@ function boot() {
   $('g-dest').onclick = () => { state.picking = !state.picking; document.body.classList.toggle('picking', state.picking); setPlaying(false); };
   $('g-list').onclick = () => document.body.classList.toggle('showlist');
   // 지도를 직접 만지면 따라가기를 멈춰요
-  viewer.scene.canvas.addEventListener('pointerdown', () => { if (state.playing) setPlaying(false); });
+  viewer.scene.canvas.addEventListener('pointerdown', () => { state.touched = true; if (state.playing) setPlaying(false); });
   const H = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
   H.setInputAction((e) => {
     if (!state.picking) return;
