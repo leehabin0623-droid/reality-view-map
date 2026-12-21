@@ -54,8 +54,8 @@ let ground = null;
 const ray = new THREE.Raycaster();
 function findGround() {
   ray.set(new THREE.Vector3(0, 3000, 0), new THREE.Vector3(0, -1, 0));
-  const hit = ray.intersectObject(tiles.group, true)[0];
-  return hit ? hit.point.y : null;
+  const hits = ray.intersectObject(tiles.group, true).filter((h) => Math.abs(h.point.y) < 1500);
+  return hits.length ? hits[0].point.y : null;
 }
 function setView(k) {
   viewKey = k;
@@ -88,9 +88,11 @@ function loop() {
   controls.update();
   camera.updateMatrixWorld();
   tiles.update();
-  if (ground === null && performance.now() - t0 > 1500) {
+  // 바닥 높이는 자세한 타일이 들어올수록 정확해지니 처음 15초 동안 계속 맞추기
+  const el = performance.now() - t0;
+  if (el > 1500 && el < 15000 && (lab.n = (lab.n || 0) + 1) % 20 === 0) {
     const g = findGround();
-    if (g !== null) { ground = g; setView(viewKey); }
+    if (g !== null && (ground === null || Math.abs(g - ground) > 1.5)) { ground = g; setView(viewKey); }
   }
   const st = tiles.stats || {};
   document.getElementById('state').textContent = (tiles.loadProgress < 1 ? `불러오는 중 ${Math.round(tiles.loadProgress * 100)}%` : '다 불러옴');
