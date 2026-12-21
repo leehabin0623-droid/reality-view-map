@@ -545,7 +545,8 @@ function followCam(snap = false) {
   else { state.cam.up += (tgt.up - state.cam.up) * 0.04; state.cam.back += (tgt.back - state.cam.back) * 0.04; }
   const ll = toLL(here);
   const gh = groundH(ll);
-  if (gh !== null) state.meH = state.meH == null ? gh : state.meH + (gh - state.meH) * 0.1;
+  // 아직 거친 지형만 불러왔을 때 엉뚱한 높이(음수 등)가 나와요 → 걸러내고, 크게 다르면 바로 맞추기
+  if (gh !== null && gh > -5 && gh < 2000) state.meH = state.meH == null || snap || Math.abs(gh - state.meH) > 15 ? gh : state.meH + (gh - state.meH) * 0.1;
   const base = state.meH ?? 35;
   const hr = state.heading * Math.PI / 180;
   const ahead = 12; // 내 위치보다 조금 앞을 보기
@@ -594,7 +595,7 @@ async function plan(a, b) {
   followCam(true);
   setPlaying(false);
   let n = 0;
-  const again = setInterval(() => { if (state.playing || state.touched || ++n > 5) { clearInterval(again); return; } followCam(true); }, 1200);
+  const again = setInterval(() => { if (state.playing || state.touched || ++n > 8) { clearInterval(again); return; } followCam(true); }, 1200);
 }
 
 /* ---------- 시작 ---------- */
