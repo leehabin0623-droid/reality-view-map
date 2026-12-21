@@ -718,6 +718,8 @@ function close() {
   detachMini();
   $('rvx').hidden = true;
   document.documentElement.classList.remove('rvx-on');
+  // 다른 화면 안에 들어가 있으면 '닫기'를 알려 주기
+  if (window.parent !== window) window.parent.postMessage({ type: 'rv-close' }, location.origin);
 }
 
 /* ---------- 미니맵 (기존 지도를 모서리로 옮겨 사용) ---------- */
@@ -908,3 +910,22 @@ window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toL
 // 시트가 이미 열려 있으면 버튼을 켜 준다
 const rvBtn = document.getElementById('rv');
 if (rvBtn) { rvBtn.disabled = false; const note = document.getElementById('note'); if (note) note.textContent = ''; }
+
+// 다른 화면(길 안내 등)에서 바로 열기: index.html?rv=경도,위도&walk=1&cls=minor&name=…
+{
+  const q = new URLSearchParams(location.search);
+  const rv = q.get('rv');
+  if (rv) {
+    const [lng, lat] = rv.split(',').map(Number);
+    if (isFinite(lng) && isFinite(lat)) {
+      const sel = { walk: q.get('walk') === '1', cls: q.get('cls') || '', subclass: '', name: q.get('name') || '', lngLat: [lng, lat], geometry: { type: 'Point', coordinates: [lng, lat] } };
+      const go = () => {
+        const map = window.rvMap;
+        if (!map || !map.loaded()) { setTimeout(go, 200); return; }
+        map.jumpTo({ center: [lng, lat], zoom: 17 });
+        open(sel);
+      };
+      go();
+    }
+  }
+}

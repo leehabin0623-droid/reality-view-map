@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>길 안내 시제품 (브이월드 실사 3D)</title>
 <link rel="stylesheet" href="lab.css">
-<link rel="stylesheet" href="guide.css?v=4">
+<link rel="stylesheet" href="guide.css?v=6">
 <script src="../config.js"></script>
 <script>
   document.write('<script src="https://map.vworld.kr/js/webglMapInit.js.do?version=3.0&apiKey=' + RV_CONFIG.vworldKey + '"><\/script>');
@@ -19,6 +19,8 @@
   <div class="g-prog"><div id="g-bar"></div></div>
 </div>
 <ol id="g-steps"></ol>
+<div id="g-toast"></div>
+<div id="g-tip">도로나 골목을 누르면 그 자리 도로 뷰가 열려요</div>
 <div id="g-pickhint">지도에서 가고 싶은 곳을 눌러 주세요</div>
 <div id="g-ctl">
   <button id="g-play" class="big">▶ 따라가기</button>
@@ -38,6 +40,6 @@
   });
   vmap.start();
 </script>
-<script type="module" src="guide.js?v=5"></script>
+<script type="module" src="guide.js?v=6"></script>
 </body>
 </html>

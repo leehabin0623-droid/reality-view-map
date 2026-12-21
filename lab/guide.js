@@ -479,26 +479,92 @@ function drawRoute(G, data) {
   drawRoads(G, data);
 }
 
+const ROAD_W = { motorway: 20, trunk: 22, primary: 22, secondary: 16, tertiary: 12, minor: 7, service: 4.5, track: 3, busway: 7, path: 2.2, pedestrian: 6 };
 function drawRoads(G, data) {
-  clearEnts(state.roadEnts);
+  for (const p of state.roadEnts) viewer.scene.groundPrimitives.remove(p);
+  state.roadEnts.length = 0;
   if (!state.roadsOn) return;
-  // 경로 둘레 150m 안의 차도만 선명한 아스팔트 띠로 덮기
-  const W = { motorway: 20, trunk: 22, primary: 22, secondary: 16, tertiary: 12, minor: 8, service: 5 };
-  let n = 0;
+  // 차도·골목·보행로를 색깔별로 한 덩어리(GroundPrimitive)로 그려서 많아도 가볍게
+  const groups = { car: [], alley: [], walk: [], line: [] };
+  const col = { car: '#3b3e44', alley: '#55585e', walk: '#b9b2a6', line: '#f2c230' };
+  const alpha = { car: 0.72, alley: 0.72, walk: 0.8, line: 0.9 };
+  const lo = toM([Math.min(START[0], END[0]) - 0.006, Math.min(START[1], END[1]) - 0.005]);
+  const hi = toM([Math.max(START[0], END[0]) + 0.006, Math.max(START[1], END[1]) + 0.005]);
   for (const r of data.roads) {
-    const w = W[r.cls];
+    const w = ROAD_W[r.cls];
     if (!w || r.bridge) continue;
     const M = r.pts.map(toM);
-    if (!M.some((m) => G.M.some((g) => Math.abs(g[0] - m[0]) < 150 && Math.abs(g[1] - m[1]) < 150))) continue;
-    groundPoly(state.roadEnts, ribbon(M, w), C.Color.fromCssColorString('#3b3e44').withAlpha(0.7), 0);
-    if (w >= 12) { // 가운데 노란 겹선
-      groundPoly(state.roadEnts, ribbon(M, 0.6), C.Color.fromCssColorString('#f2c230').withAlpha(0.9), 1);
-    }
-    if (++n > 220) break;
+    if (!M.some((m) => m[0] > lo[0] && m[0] < hi[0] && m[1] > lo[1] && m[1] < hi[1])) continue;
+    const kind = r.cls === 'path' || r.cls === 'pedestrian' ? 'walk' : (r.cls === 'minor' || r.cls === 'service' || r.cls === 'track') ? 'alley' : 'car';
+    groups[kind].push(ribbon(M, w));
+    if (w >= 12) groups.line.push(ribbon(M, 0.6));
+  }
+  for (const [k, rings] of Object.entries(groups).reverse()) {
+    if (!rings.length) continue;
+    const color = C.ColorGeometryInstanceAttribute.fromColor(C.Color.fromCssColorString(col[k]).withAlpha(alpha[k]));
+    const instances = rings.map((ring) => new C.GeometryInstance({
+      geometry: new C.PolygonGeometry({ polygonHierarchy: new C.PolygonHierarchy(ring.map((m) => cart(toLL(m)))) }),
+      attributes: { color }
+    }));
+    const prim = new C.GroundPrimitive({
+      geometryInstances: instances, classificationType: CT(), asynchronous: true,
+      appearance: new C.PerInstanceColorAppearance({ flat: true, translucent: true })
+    });
+    // 아래에서부터 차도 → 골목 → 보행로 → 가운데선, 그 위에 경로와 화살표
+    viewer.scene.groundPrimitives.add(prim);
+    viewer.scene.groundPrimitives.lowerToBottom(prim); // 경로·화살표보다 아래에
+    state.roadEnts.push(prim);
   }
 }
 
+/* ---------- 도로를 누르면 그 자리 도로 뷰 ---------- */
+function nearestRoad(ll, maxD = 14) {
+  const m = toM(ll);
+  let best = null;
+  for (const r of state.data.roads) {
+    if (!ROAD_W[r.cls]) continue;
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      const a = toM(r.pts[i]), b = toM(r.pts[i + 1]);
+      const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / L));
+      // 넓은 길은 길 폭 안을 누르면 바로 그 길
+      const d = Math.hypot(a[0] + dx * t - m[0], a[1] + dy * t - m[1]) - ROAD_W[r.cls] / 2;
+      if (d < maxD && (!best || d < best.d)) best = { d, r, p: [a[0] + dx * t, a[1] + dy * t] };
+    }
+  }
+  return best;
+}
+
+function openRoadView(hit) {
+  const ll = toLL(hit.p);
+  const walk = hit.r.cls === 'path' || hit.r.cls === 'pedestrian';
+  const name = roadNameNear(state.data.names, ll, 20) || '';
+  const url = `../index.html?rv=${ll[0].toFixed(6)},${ll[1].toFixed(6)}&walk=${walk ? 1 : 0}&cls=${encodeURIComponent(hit.r.cls)}&name=${encodeURIComponent(name)}`;
+  setPlaying(false);
+  let box = $('g-rv');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'g-rv';
+    document.body.appendChild(box);
+  }
+  box.innerHTML = '';
+  const f = document.createElement('iframe');
+  f.src = url; f.allow = 'fullscreen';
+  box.appendChild(f);
+  box.hidden = false;
+  document.body.classList.add('rvopen');
+}
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'rv-close') return;
+  const box = $('g-rv');
+  if (box) { box.hidden = true; box.innerHTML = ''; }
+  document.body.classList.remove('rvopen');
+});
+
 /* ---------- 화면 ---------- */
+function toast(t) {
+  const el = $('g-toast'); el.textContent = t; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 1800);
+}
 function fmtD(m) { return m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 5) * 5 + 'm'; }
 function renderSteps(G) {
   const ul = $('g-steps'); ul.innerHTML = '';
@@ -621,13 +687,20 @@ function boot() {
   // 지도를 직접 만지면 따라가기를 멈춰요
   viewer.scene.canvas.addEventListener('pointerdown', () => { state.touched = true; if (state.playing) setPlaying(false); });
   const H = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
-  H.setInputAction((e) => {
-    if (!state.picking) return;
+  H.setInputAction(async (e) => {
     const ray = viewer.camera.getPickRay(e.position);
     const p = ray && viewer.scene.globe.pick(ray, viewer.scene);
     if (!p) return;
     const c = C.Cartographic.fromCartesian(p);
     const ll = [C.Math.toDegrees(c.longitude), C.Math.toDegrees(c.latitude)];
+    if (!state.picking) {
+      if (!state.data) return;
+      state.data = await loadTiles(ll, ll); // 경로 밖을 눌러도 그 근처 길 불러오기
+      const hit = nearestRoad(ll);
+      if (hit) openRoadView(hit);
+      else toast('도로나 골목을 눌러 주세요');
+      return;
+    }
     state.picking = false; document.body.classList.remove('picking');
     plan(START, ll);
   }, C.ScreenSpaceEventType.LEFT_CLICK);
