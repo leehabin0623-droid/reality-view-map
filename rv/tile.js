@@ -162,6 +162,8 @@ const FACADE_PAL = [
 ].map((l) => l.map((c) => new THREE.Color(c)));
 const ROOF_PAL = ['#9d9e9c', '#8a8c8e', '#a9a49a', '#7f8a86', '#b0aeaa'].map((c) => new THREE.Color(c));
 const WHITE = new THREE.Color('#ffffff');
+let _bg = null;
+const beaconGeo = () => _bg || (_bg = new THREE.SphereGeometry(0.45, 8, 6));
 
 /**
  * @returns {{group:THREE.Group, lines:Array, names:Array, lamps:Array}}
@@ -175,7 +177,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
   const R = rng(seed);
 
   const B = {
-    walls: [new Buf(true), new Buf(true), new Buf(true)], roofs: new Buf(true),
+    walls: [new Buf(true), new Buf(true), new Buf(true)], roofs: new Buf(true), shop: new Buf(true), mech: new Buf(true), pad: new Buf(),
     asphalt: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), yellow: new Buf(),
     grass: new Buf(), wood: new Buf(), sand: new Buf(), pitch: new Buf(), track: new Buf(), water: new Buf(), rail: new Buf(), plaza: new Buf()
   };
@@ -212,6 +214,45 @@ export function buildTile(data, tz, tx, ty, O, M) {
   }
 
   /* 건물 */
+  const LM = O.landmarks || [];
+  const walls = (wb, rings, flats, y0, y1, col, per0, vOff, vScale) => {
+    rings.forEach((r, ri) => {
+      const flat = flats && flats[ri];
+      const s = Math.sign(areaOf(r)) || 1;
+      const hole = ri > 0;
+      let per = per0;
+      for (let i = 0; i < r.length; i++) {
+        const j = (i + 1) % r.length;
+        if (flat) {
+          const pa = [flat[i * 2], flat[i * 2 + 1]], pb = [flat[j * 2], flat[j * 2 + 1]];
+          if ((pa[0] <= 0 && pb[0] <= 0) || (pa[0] >= E && pb[0] >= E) || (pa[1] <= 0 && pb[1] <= 0) || (pa[1] >= E && pb[1] >= E)) continue;
+        }
+        let a = r[i], b = r[j];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) continue;
+        let nx = s > 0 ? dz : -dz, nz = s > 0 ? -dx : dx;
+        if (hole) { nx = -nx; nz = -nz; }
+        nx /= len; nz /= len;
+        const u0 = per / (FACADE_W * FACADE_N), u1 = (per + len) / (FACADE_W * FACADE_N);
+        let ua = u0, ub = u1;
+        if (nx * -dz + nz * dx < 0) { const t = a; a = b; b = t; ua = u1; ub = u0; }
+        const v0 = vScale ? 0 : y0 / (FACADE_H * FACADE_N) + vOff, v1 = vScale ? 1 : y1 / (FACADE_H * FACADE_N) + vOff;
+        const A0 = [a[0], y0, a[1], ua, v0], B0 = [b[0], y0, b[1], ub, v0], B1 = [b[0], y1, b[1], ub, v1], A1 = [a[0], y1, a[1], ua, v1];
+        for (const q of [A0, B0, B1, A0, B1, A1]) wb.v(q[0], q[1], q[2], nx, 0, nz, q[3], q[4], col);
+        per += len;
+      }
+    });
+  };
+  // 상자(옥상 설비·첨탑)
+  const box = (buf, cx, cz, w, d, y0, y1, ang, col) => {
+    const c = Math.cos(ang), s2 = Math.sin(ang);
+    const P = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => [cx + x * c - z * s2, cz + x * s2 + z * c]);
+    walls(buf, [P], null, y0, y1, col, 0, 0, false);
+    buf.triUp(P[0], P[1], P[2], y1, 6, col); buf.triUp(P[0], P[2], P[3], y1, 6, col);
+  };
+  const beacons = [];
+  const MECH = new THREE.Color('#b9bbbd'), MECH2 = new THREE.Color('#8f9499'), STEEL = new THREE.Color('#d8dde2');
   for (const f of data.building || []) {
     if (f.type !== 3 || f.props.hide_3d) continue;
     const top = Math.max(3, +f.props.render_height || 6);
@@ -221,42 +262,76 @@ export function buildTile(data, tz, tx, ty, O, M) {
       const clipped = poly.map((r) => clipRing(r, E)).filter((r) => r.length >= 6);
       if (!clipped.length) continue;
       const rings = clipped.map((r) => ringPts(r, tf));
+      // 직접 만든 랜드마크 자리면 지도 건물은 빼기
+      let cx = 0, cz = 0;
+      for (const p of rings[0]) { cx += p[0]; cz += p[1]; }
+      cx /= rings[0].length; cz /= rings[0].length;
+      if (LM.some((l) => Math.hypot(l.x - cx, l.z - cz) < l.r)) continue;
+      const area = Math.abs(areaOf(rings[0]));
       const c0 = rings[0][0];
       const h = hash(`${c0[0].toFixed(1)},${c0[1].toFixed(1)}`);
       const type = top > 32 ? (h % 4 === 0 ? 1 : 0) : top > 13 ? (h % 3 === 0 ? 2 : 1) : (h % 5 === 0 ? 1 : 2);
       const pal = FACADE_PAL[type];
-      const col = pal[h % pal.length];
-      const wb = B.walls[type];
+      let col = pal[h % pal.length];
+      if (f.props.colour) { try { col = new THREE.Color(f.props.colour).lerp(WHITE, 0.35); } catch (e) { /* 무시 */ } }
       const vOff = (h % 7) * 0.13;
-      clipped.forEach((flat, ri) => {
-        const r = rings[ri];
-        const s = Math.sign(areaOf(r)) || 1;
-        const hole = ri > 0;
-        let per = (h % 5) * 1.3;
-        for (let i = 0; i < r.length; i++) {
-          const j = (i + 1) % r.length;
-          const pa = [flat[i * 2], flat[i * 2 + 1]], pb = [flat[j * 2], flat[j * 2 + 1]];
-          // 타일 경계에 붙은 가짜 벽은 건너뛰기
-          if ((pa[0] <= 0 && pb[0] <= 0) || (pa[0] >= E && pb[0] >= E) || (pa[1] <= 0 && pb[1] <= 0) || (pa[1] >= E && pb[1] >= E)) continue;
-          let a = r[i], b = r[j];
-          const dx = b[0] - a[0], dz = b[1] - a[1];
-          const len = Math.hypot(dx, dz);
-          if (len < 0.05) continue;
-          let nx = s > 0 ? dz : -dz, nz = s > 0 ? -dx : dx;
-          if (hole) { nx = -nx; nz = -nz; }
-          nx /= len; nz /= len;
-          // 삼각형 (a0,b0,b1) 의 면 방향은 (-dz, dx)
-          if (nx * -dz + nz * dx < 0) { const t = a; a = b; b = t; }
-          const u0 = per / (FACADE_W * FACADE_N), u1 = (per + len) / (FACADE_W * FACADE_N);
-          const ua = a === r[i] ? u0 : u1, ub = a === r[i] ? u1 : u0;
-          const v0 = bottom / (FACADE_H * FACADE_N) + vOff, v1 = top / (FACADE_H * FACADE_N) + vOff;
-          const A0 = [a[0], bottom, a[1], ua, v0], B0 = [b[0], bottom, b[1], ub, v0], B1 = [b[0], top, b[1], ub, v1], A1 = [a[0], top, a[1], ua, v1];
-          for (const q of [A0, B0, B1, A0, B1, A1]) wb.v(q[0], q[1], q[2], nx, 0, nz, q[3], q[4], col);
-          per += len;
-        }
-      });
-      triangulate(B.roofs, rings, top, 12, ROOF_PAL[(h >>> 3) % ROOF_PAL.length]);
+      const per0 = (h % 5) * 1.3;
+      // 1층 상가 (낮은 상가 건물·중층 건물의 길가 쪽)
+      const shop = bottom === 0 && top >= 7 && top <= 120 && type !== 0 ? 4.5 : bottom === 0 && top > 32 && area > 400 ? 6 : 0;
+      if (shop) walls(B.shop, rings, clipped, 0, shop, WHITE, per0, 0, true);
+      // 고층은 위쪽을 살짝 들여쌓기
+      const setback = top > 70 && area > 500 && area < 12000;
+      const yA = setback ? top * 0.78 : top;
+      walls(B.walls[type], rings, clipped, Math.max(bottom, shop), yA, col, per0, vOff, false);
+      const roofCol = ROOF_PAL[(h >>> 3) % ROOF_PAL.length];
+      let roofRing = rings[0], roofTop = top;
+      if (setback) {
+        const k = 0.86;
+        const inner = rings.map((r) => r.map((p) => [cx + (p[0] - cx) * k, cz + (p[1] - cz) * k]));
+        walls(B.walls[type], inner, null, yA, top, col, per0, vOff, false);
+        triangulate(B.roofs, rings, yA, 12, roofCol); // 아래층 지붕(테라스)
+        triangulate(B.roofs, inner, top, 12, roofCol);
+        roofRing = inner[0];
+      } else triangulate(B.roofs, rings, top, 12, roofCol);
       blds.push({ ring: rings[0], top, bottom });
+
+      // 옥상 디테일
+      if (top >= 12 && area > 120) {
+        let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const p of roofRing) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+        // 가장 긴 변 방향으로 설비를 정렬
+        let ang = 0, best = 0;
+        for (let i = 0; i < roofRing.length; i++) { const a = roofRing[i], b = roofRing[(i + 1) % roofRing.length]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L > best) { best = L; ang = Math.atan2(b[1] - a[1], b[0] - a[0]); } }
+        const span = Math.min(x1 - x0, z1 - z0);
+        const R2 = rng(h);
+        const n = top > 30 ? 2 + (h % 3) : 1;
+        for (let k = 0; k < n; k++) {
+          const w = span * (0.18 + R2() * 0.22), d = span * (0.14 + R2() * 0.2);
+          const px = cx + (R2() - 0.5) * span * 0.35, pz = cz + (R2() - 0.5) * span * 0.35;
+          if (!pointInRing(px, pz, roofRing)) continue;
+          box(B.mech, px, pz, Math.max(2, w), Math.max(2, d), roofTop, roofTop + 2 + R2() * (top > 60 ? 6 : 2.5), ang, k % 2 ? MECH : MECH2);
+        }
+        if (top > 80 && span > 22 && h % 3 === 0 && pointInRing(cx, cz, roofRing)) { // 헬기장
+          const rr = Math.min(9, span * 0.3);
+          const hp = [cx + Math.cos(ang) * span * 0.18, cz + Math.sin(ang) * span * 0.18];
+          if (pointInRing(hp[0], hp[1], roofRing)) {
+            disc(B.pad, hp, rr, roofTop + 0.08, 8);
+            for (const [ox, oz, w, d] of [[-rr * 0.3, 0, rr * 0.12, rr * 0.9], [rr * 0.3, 0, rr * 0.12, rr * 0.9], [0, 0, rr * 0.6, rr * 0.12]]) {
+              const c = Math.cos(ang), s2 = Math.sin(ang);
+              const qx = hp[0] + ox * c - oz * s2, qz = hp[1] + ox * s2 + oz * c;
+              const Q = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => [qx + x * c - z * s2, qz + x * s2 + z * c]);
+              B.white.triUp(Q[0], Q[1], Q[2], roofTop + 0.12, 5); B.white.triUp(Q[0], Q[2], Q[3], roofTop + 0.12, 5);
+            }
+          }
+        }
+        if (top > 120 && pointInRing(cx, cz, roofRing)) { // 첨탑과 항공 장애등
+          const sh = Math.min(40, top * 0.15);
+          box(B.mech, cx, cz, 1.2, 1.2, roofTop, roofTop + sh, ang, STEEL);
+          beacons.push([cx, roofTop + sh + 0.6, cz]);
+        } else if (top > 60) {
+          beacons.push([x0 + (x1 - x0) * 0.1, roofTop + 1.5, z0 + (z1 - z0) * 0.1], [x1 - (x1 - x0) * 0.1, roofTop + 1.5, z1 - (z1 - z0) * 0.1]);
+        }
+      }
     }
   }
 
@@ -357,6 +432,34 @@ export function buildTile(data, tz, tx, ty, O, M) {
   for (let i = trees.length - 1; i >= 0; i--) if (onRoad(trees[i][0], trees[i][1], 0.4)) trees.splice(i, 1);
   for (let i = lamps.length - 1; i >= 0; i--) if (onRoad(lamps[i][0], lamps[i][1], 0.1)) lamps.splice(i, 1);
 
+  /* 랜드마크 이름 표지 */
+  const labels = [];
+  const POI = { attraction: 1, museum: 1, castle: 1, monument: 1, stadium: 1, theatre: 2, art_gallery: 2, college: 2, library: 3, lodging: 3, hospital: 3, town_hall: 4, grocery: 2 };
+  const cand = [];
+  for (const f of data.poi || []) {
+    const p = f.props, w = POI[p.class];
+    if (!w || f.type !== 1) continue;
+    const nm = p['name:ko'] || p.name;
+    if (!nm || nm.length > 22) continue;
+    if (p.subclass === 'viewpoint' || p.subclass === 'artwork' || p.subclass === 'clinic' || p.subclass === 'townhall' && !/청$|시청|구청|군청/.test(nm)) continue;
+    if (p.class === 'grocery' && p.subclass !== 'department_store') continue;
+    if (p.class === 'lodging' && p.subclass !== 'hotel') continue;
+    if (p.class === 'hospital' && p.subclass !== 'hospital') continue;
+    const [px, py] = f.parts[0] ? [f.parts[0][0], f.parts[0][1]] : [-1, -1];
+    if (px < 0 || py < 0 || px > E || py > E) continue;
+    cand.push({ p: tf(px, py), name: nm, cls: p.class, score: w * 10 + (+p.rank || 30) });
+  }
+  cand.sort((a, b) => a.score - b.score);
+  const seen = new Set();
+  for (const c of cand) {
+    if (labels.length >= 12 || seen.has(c.name)) continue;
+    if (labels.some((l) => Math.hypot(l.x - c.p[0], l.z - c.p[1]) < 60)) continue;
+    seen.add(c.name);
+    let y = 0;
+    for (const b of blds) if (b.top > y && pointInRing(c.p[0], c.p[1], b.ring)) y = b.top;
+    labels.push({ x: c.p[0], z: c.p[1], y: y + 7, name: c.name, cls: c.cls });
+  }
+
   /* 도로 이름 */
   for (const f of data.transportation_name || []) {
     const nm = f.props['name:ko'] || f.props.name;
@@ -376,6 +479,15 @@ export function buildTile(data, tz, tx, ty, O, M) {
   };
   B.walls.forEach((b, i) => add(b, M.facade[i], { cast: true }));
   add(B.roofs, M.roof, { cast: true });
+  add(B.shop, M.shop, { cast: false });
+  add(B.mech, M.mech, { cast: true });
+  add(B.pad, M.pad);
+  if (beacons.length) {
+    const bm = new THREE.InstancedMesh(beaconGeo(), M.beacon, beacons.length);
+    const m4 = new THREE.Matrix4();
+    beacons.forEach((b, i) => bm.setMatrixAt(i, m4.makeTranslation(b[0], b[1], b[2])));
+    bm.computeBoundingSphere(); group.add(bm);
+  }
   for (const k of ['grass', 'wood', 'sand', 'pitch', 'track', 'water', 'rail', 'plaza', 'path', 'sidewalk', 'asphalt', 'white', 'yellow']) add(B[k], M[k]);
 
   // 가로수 (인스턴스)
@@ -406,5 +518,5 @@ export function buildTile(data, tz, tx, ty, O, M) {
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
   const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]);
-  return { group, lines, names, lamps: lampPts, blds };
+  return { group, lines, names, lamps: lampPts, blds, labels };
 }

@@ -128,8 +128,8 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 /* ---------- 2단계: 리얼리티뷰 3D 화면 ---------- */
 #rvx{position:fixed;inset:0;z-index:50;background:#0b0f16;color:#fff;font-family:inherit;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
 #rvx[hidden]{display:none}
-#rvx-c{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
-#rvx-c:active{cursor:grabbing}
+#rvx-c{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer;touch-action:none}
+#rvx-c.walking{cursor:n-resize}
 #rvx button{font:inherit;color:#fff;background:rgba(18,22,30,.58);border:1px solid rgba(255,255,255,.14);border-radius:14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);cursor:pointer}
 #rvx button:active{transform:scale(.96)}
 .rvx-top{position:absolute;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));display:flex;gap:10px;align-items:center;pointer-events:none}

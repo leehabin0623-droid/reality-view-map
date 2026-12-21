@@ -10,12 +10,13 @@ import { buildTile } from './rv/tile.js';
 import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js';
 import * as TX from './rv/textures.js';
 import { makeCar, makePerson } from './rv/models.js';
+import { buildLandmarks } from './rv/landmarks.js';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
 const Z = 14;
 const C = 40075016.686;
-const WANT = new Set(['building', 'transportation', 'transportation_name', 'landcover', 'landuse', 'park', 'water']);
+const WANT = new Set(['building', 'transportation', 'transportation_name', 'landcover', 'landuse', 'park', 'water', 'poi']);
 const TILE_FALLBACK = 'https://tiles.openfreemap.org/planet/20261214_190122_pt/{z}/{x}/{y}.pbf';
 const $ = (id) => document.getElementById(id);
 
@@ -50,7 +51,7 @@ const MIN_DIST = 3, MAX_DIST = 900;
 let R = null; // 렌더러 등 한 번만 만드는 것들
 const S = {
   open: false, mode: 'car', sel: null, O: null, tiles: new Map(), graph: new Graph(), tileUrl: null,
-  cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, keys: new Set(), vis: [0, 0],
+  cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, hold: false, vis: [0, 0],
   traffic: [], peds: [], timeKey: defaultTime(), quality: matchMedia('(pointer:coarse)').matches ? 'mid' : 'high',
   nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0, shadowExt: 130
 };
@@ -96,8 +97,8 @@ function buildUI() {
   document.body.appendChild(el);
 
   $('rvx-help').innerHTML = TOUCH
-    ? '한 손가락으로 끌어 이동 · 두 손가락으로 확대·회전 · 두 손가락 위아래로 기울이기 · 두 번 탭하면 다가가기'
-    : '끌어서 이동 · 오른쪽 버튼(또는 Ctrl)+끌기로 회전·기울이기 · 휠로 확대 · 더블클릭하면 다가가기 · W A S D 로 걷기';
+    ? '탭하면 그쪽으로 이동 · 길게 누르면 계속 앞으로 · 한 손가락으로 끌어 이동 · 두 손가락으로 확대·회전·기울이기'
+    : '좌클릭하면 그쪽으로 이동 · 길게 누르면 계속 앞으로 · 우클릭+끌기로 시점 바꾸기 · 휠로 확대';
 
   $('rvx-back').onclick = close;
   $('rvx-time').onclick = () => setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
@@ -149,35 +150,43 @@ function zoomAt(cx, cy, factor) {
 
 function setupControls(cv) {
   const P = new Map();
-  let mode = null, grab = null, g0 = null, lastTap = 0, lastMove = 0;
+  let mode = null, grab = null, g0 = null, lastMove = 0, down = null, holdTimer = 0;
   const now = () => performance.now();
   const gestureState = () => {
     const [a, b] = [...P.values()];
     return { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, ady: a.y - a.py, bdy: b.y - b.py };
   };
+  const stopHold = () => { clearTimeout(holdTimer); S.hold = false; };
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
     P.set(e.pointerId, { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY });
-    S.anim = null; S.vel = [0, 0];
+    S.vel = [0, 0];
     hideHelp();
+    stopHold();
     if (P.size === 1) {
-      mode = e.button === 2 || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey ? 'rotate' : 'pan';
-      const h = mode === 'pan' ? groundHit(e.clientX, e.clientY) : null;
-      grab = h ? [h.x, h.z] : null;
-      if (e.pointerType !== 'mouse') {
-        const t = now();
-        if (t - lastTap < 300) doubleTap(e.clientX, e.clientY);
-        lastTap = t;
+      // 우클릭(또는 Ctrl+클릭) = 시점 바꾸기, 좌클릭·한 손가락 = 앞으로 가기/끌어서 이동
+      mode = e.button === 2 || e.ctrlKey ? 'rotate' : 'press';
+      down = { x: e.clientX, y: e.clientY, t: now() };
+      if (mode === 'press') {
+        // 누르고 있으면 계속 앞으로 걷기
+        holdTimer = setTimeout(() => { if (mode === 'press') { S.anim = null; S.hold = true; cv.classList.add('walking'); } }, 380);
       }
-    } else if (P.size === 2) { mode = 'gesture'; g0 = gestureState(); }
+    } else if (P.size === 2) { stopHold(); mode = 'gesture'; g0 = gestureState(); }
   });
   cv.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' && !P.size) { showCursor(e.clientX, e.clientY); return; }
     const p = P.get(e.pointerId);
     if (!p) return;
     p.px = p.x; p.py = p.y; p.x = e.clientX; p.y = e.clientY;
     const dx = p.x - p.px, dy = p.y - p.py;
     const t = now(), dt = Math.max(0.008, (t - lastMove) / 1000); lastMove = t;
+    if (mode === 'press' && Math.hypot(p.x - down.x, p.y - down.y) > 6) {
+      stopHold(); cv.classList.remove('walking'); S.anim = null;
+      mode = 'pan';
+      const h = groundHit(down.x, down.y);
+      grab = h ? [h.x, h.z] : null;
+    }
     if (mode === 'pan' && P.size === 1) {
       const bx = S.cam.x, bz = S.cam.z;
       const h = grab && groundHit(p.x, p.y);
@@ -185,9 +194,11 @@ function setupControls(cv) {
       else { panScreen(dx, dy); const h2 = groundHit(p.x, p.y); grab = h2 ? [h2.x, h2.z] : null; }
       S.vel = [(S.cam.x - bx) / dt, (S.cam.z - bz) / dt];
     } else if (mode === 'rotate' && P.size === 1) {
-      S.cam.yaw -= dx * 0.006;
+      S.anim = null;
+      S.cam.yaw -= dx * 0.005;
       S.cam.pitch = clamp(S.cam.pitch + dy * 0.004, 0.02, 1.5);
     } else if (mode === 'gesture' && P.size === 2) {
+      S.anim = null;
       const g = gestureState();
       const sameDir = Math.sign(g.ady) === Math.sign(g.bdy) && Math.abs(g.ady) > Math.abs(dx) && Math.abs(g.d - g0.d) < 6;
       if (sameDir) S.cam.pitch = clamp(S.cam.pitch + (g.my - g0.my) * 0.005, 0.02, 1.5);
@@ -200,33 +211,62 @@ function setupControls(cv) {
     }
   });
   const up = (e) => {
+    const wasPress = mode === 'press' && P.size === 1 && !S.hold && down && now() - down.t < 380;
     P.delete(e.pointerId);
+    stopHold(); cv.classList.remove('walking');
+    if (wasPress) walkToward(down.x, down.y);
     if (P.size === 1) { mode = 'pan'; const q = [...P.values()][0]; const h = groundHit(q.x, q.y); grab = h ? [h.x, h.z] : null; }
     if (P.size === 0) { mode = null; if (now() - lastMove > 80) S.vel = [0, 0]; }
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerleave', () => { if (R && R.cursor) R.cursor.visible = false; });
   cv.addEventListener('wheel', (e) => {
     e.preventDefault(); S.anim = null; hideHelp();
     zoomAt(e.clientX, e.clientY, Math.exp(clamp(e.deltaY, -120, 120) * 0.0018));
   }, { passive: false });
-  cv.addEventListener('dblclick', (e) => doubleTap(e.clientX, e.clientY));
-
-  const KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '+', '-', '=']);
-  window.addEventListener('keydown', (e) => {
-    if (!S.open) return;
-    if (e.key === 'Escape') { close(); return; }
-    const k = e.key.toLowerCase();
-    if (!KEYS.has(k)) return;
-    S.keys.add(k); S.anim = null; hideHelp(); e.preventDefault();
-  });
-  window.addEventListener('keyup', (e) => S.keys.delete(e.key.toLowerCase()));
-  window.addEventListener('blur', () => S.keys.clear());
+  window.addEventListener('keydown', (e) => { if (S.open && e.key === 'Escape') close(); });
+  window.addEventListener('blur', stopHold);
 }
 
-function doubleTap(cx, cy) {
+/** 클릭한 곳으로 걸어가기 (하늘·먼 곳을 누르면 그 방향으로 한 걸음) */
+function walkToward(cx, cy) {
+  const c = S.cam;
+  const step = Math.max(12, c.dist * 1.5);
   const h = groundHit(cx, cy);
-  if (!h) return;
-  flyTo({ x: h.x, z: h.z, dist: clamp(S.cam.dist * 0.45, 6, MAX_DIST) });
+  let tx, tz;
+  if (h) {
+    const dx = h.x - c.x, dz = h.z - c.z, d = Math.hypot(dx, dz);
+    const go = clamp(d, Math.max(10, c.dist * 1.2), Math.max(step * 3, 60));
+    tx = c.x + (d ? dx / d : 0) * go; tz = c.z + (d ? dz / d : 0) * go;
+  } else {
+    const ndc = new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
+    ray.setFromCamera(ndc, R.camera);
+    const d = ray.ray.direction;
+    const l = Math.hypot(d.x, d.z) || 1;
+    tx = c.x + (d.x / l) * step; tz = c.z + (d.z / l) * step;
+  }
+  const dist = Math.hypot(tx - c.x, tz - c.z);
+  // 걸어가는 방향으로 고개를 돌리기 (뒤쪽 클릭은 회전만 조금)
+  const b = bearingOf(tx - c.x, tz - c.z);
+  const turn = angDiff(c.yaw, b);
+  flyTo({ x: tx, z: tz, yaw: Math.abs(turn) < 1.2 ? c.yaw + turn * 0.6 : c.yaw }, clamp(dist / Math.max(12, c.dist * 1.2), 0.45, 2.2));
+  pulseCursor(tx, tz);
+}
+
+function showCursor(cx, cy) {
+  if (!R.cursor) return;
+  const h = groundHit(cx, cy);
+  if (!h) { R.cursor.visible = false; return; }
+  R.cursor.visible = true;
+  R.cursor.position.set(h.x, 0.2, h.z);
+  const s = clamp(h.distanceTo(R.camera.position) * 0.035, 0.6, 12);
+  R.cursor.scale.set(s, s, s);
+}
+function pulseCursor(x, z) {
+  if (!R.cursor) return;
+  R.cursor.position.set(x, 0.2, z);
+  R.cursor.visible = true;
+  R.cursor.userData.pulse = 1;
 }
 
 function hideHelp() { const h = $('rvx-help'); if (h && !h.classList.contains('off')) setTimeout(() => h.classList.add('off'), 2500); }
@@ -292,6 +332,10 @@ function initRenderer() {
       roughness: i === 0 ? 0.22 : 0.85, metalness: i === 0 ? 0.55 : 0.04
     })),
     roof: new THREE.MeshStandardMaterial({ map: TX.roof(), vertexColors: true, roughness: 0.92 }),
+    shop: new THREE.MeshStandardMaterial({ map: TX.shopfront(), emissiveMap: TX.shopfront(true), emissive: '#ffffff', emissiveIntensity: 0, vertexColors: true, roughness: 0.5, metalness: 0.1 }),
+    mech: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2 }),
+    pad: new THREE.MeshStandardMaterial({ color: '#3d4a46', roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    beacon: new THREE.MeshStandardMaterial({ color: '#7a0000', emissive: '#ff2020', emissiveIntensity: 0.6 }),
     asphalt: new THREE.MeshStandardMaterial({ map: TX.asphalt(), roughness: 0.86, ...po(-3) }),
     sidewalk: new THREE.MeshStandardMaterial({ map: TX.pavers(), roughness: 0.9, ...po(-2) }),
     path: new THREE.MeshStandardMaterial({ map: TX.pavers(), color: '#efe6dc', roughness: 0.9, ...po(-2) }),
@@ -303,7 +347,7 @@ function initRenderer() {
     pitch: new THREE.MeshStandardMaterial({ map: TX.grass('#4b9a42', 9), roughness: 0.9, ...po(-1) }),
     sand: new THREE.MeshStandardMaterial({ color: '#d8c79c', roughness: 0.95, ...po(-1) }),
     track: new THREE.MeshStandardMaterial({ color: '#b4553f', roughness: 0.9, ...po(-1) }),
-    water: new THREE.MeshStandardMaterial({ color: '#2b5873', roughness: 0.06, metalness: 0.35, ...po(-1) }),
+    water: new THREE.MeshStandardMaterial({ color: '#1d4a66', roughness: 0.12, metalness: 0.05, ...po(-1) }),
     rail: new THREE.MeshStandardMaterial({ color: '#6c665f', roughness: 0.95, ...po(-1) }),
     trunk: new THREE.MeshStandardMaterial({ color: '#5a4434', roughness: 0.9 }),
     leaf: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }),
@@ -312,7 +356,11 @@ function initRenderer() {
   };
   for (const k of ['asphalt']) M[k].map.repeat.set(1, 1);
 
-  R = { renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, composer: null, bloom: null, envRT: null };
+  const cursor = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
+  cursor.rotation.x = -Math.PI / 2; cursor.renderOrder = 5; cursor.visible = false; cursor.userData.pulse = 0;
+  scene.add(cursor);
+
+  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, composer: null, bloom: null, envRT: null };
 }
 
 function resize() {
@@ -382,6 +430,9 @@ function setTime(k) {
   hemi.groundColor.set(k === 'night' ? '#1a1a22' : '#6b6153');
   M.facade.forEach((m) => (m.emissiveIntensity = night >= 1 ? 0.8 : night * 0.3));
   M.lamp.emissiveIntensity = night >= 1 ? 4 : 0;
+  M.shop.emissiveIntensity = night >= 1 ? 1.3 : night * 0.6;
+  M.beacon.emissiveIntensity = night >= 1 ? 5 : 1;
+  for (const l of S.lms || []) if (l.group.userData.glow) l.group.userData.glow.emissiveIntensity = night >= 1 ? 1.2 : 0;
   for (const l of R.lampLights) l.intensity = night >= 1 ? 35 : 0;
   // 반사용 환경
   if (R.envRT) R.envRT.dispose();
@@ -461,6 +512,7 @@ function loadTile(t) {
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
       entry.group = res.group; entry.lamps = res.lamps;
+      entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       R.scene.add(res.group);
       S.graph.addTile(t.key, res.lines, res.names, res.blds);
       entry.state = 'ready';
@@ -475,6 +527,7 @@ function loadTile(t) {
 
 function disposeGroup(g) {
   g.traverse((o) => {
+    if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); return; }
     if (o.isInstancedMesh) o.dispose();
     else if (o.isMesh) o.geometry.dispose();
   });
@@ -497,6 +550,46 @@ function streamAround(p) {
   const rad = S.mode === 'car' ? 750 : 450;
   for (const t of neededTiles(p, rad)) loadTile(t);
   unloadFar(p);
+}
+
+/* ---------- 이름 표지판 ---------- */
+const LABEL_COL = { attraction: '#e0569b', museum: '#8e44ad', castle: '#8e44ad', monument: '#8e44ad', stadium: '#1e9e58', theatre: '#8e44ad', art_gallery: '#8e44ad', college: '#6b7a8f', library: '#6b7a8f', lodging: '#e0569b', hospital: '#e0393e', town_hall: '#6b7a8f', grocery: '#2b7de9', landmark: '#ff7a1a' };
+function makeLabel(text, cls) {
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  const fs = 44;
+  g.font = `600 ${fs}px "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  const w = Math.ceil(g.measureText(text).width) + 96, h = 80;
+  c.width = w; c.height = h;
+  g.font = `600 ${fs}px "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  g.fillStyle = 'rgba(20,24,32,.78)';
+  g.beginPath(); g.roundRect(0, 0, w, h, 40); g.fill();
+  g.fillStyle = LABEL_COL[cls] || '#2f7bff';
+  g.beginPath(); g.arc(40, h / 2, 14, 0, 7); g.fill();
+  g.fillStyle = '#fff'; g.textBaseline = 'middle';
+  g.fillText(text, 66, h / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, sizeAttenuation: false, depthWrite: false, fog: false, transparent: true }));
+  const sh = 0.032;
+  sp.scale.set((sh * w) / h, sh, 1);
+  sp.center.set(0.5, 0);
+  sp.renderOrder = 10;
+  sp.userData.base = sp.scale.clone();
+  return sp;
+}
+
+function updateLabels() {
+  const cp = R.camera.position;
+  const maxD = Math.max(300, S.cam.dist * 2.2);
+  for (const e of S.tiles.values()) for (const sp of e.labels || []) {
+    const d = cp.distanceTo(sp.position);
+    sp.visible = d < maxD;
+    if (sp.visible) sp.material.opacity = clamp((maxD - d) / (maxD * 0.25), 0, 1);
+  }
+  for (const sp of S.lmLabels || []) {
+    const d = cp.distanceTo(sp.position);
+    sp.visible = d < 4000;
+  }
 }
 
 /* ---------- 주변 차와 사람 ---------- */
@@ -562,9 +655,18 @@ async function open(sel) {
   session.id++;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
   S.O = makeOrigin(sel.lngLat);
+  // 직접 만든 랜드마크 (지도 건물 대신)
+  S.lms = buildLandmarks(toLocal, R.M);
+  S.O.landmarks = S.lms.map((l) => ({ x: l.x, z: l.z, r: l.r }));
+  S.lmLabels = [];
+  for (const l of S.lms) {
+    R.scene.add(l.group);
+    const sp = makeLabel(l.name, 'landmark'); sp.position.set(l.x, l.top + 12, l.z);
+    R.scene.add(sp); S.lmLabels.push(sp);
+  }
   S.leftHand = isLeftHand(sel.lngLat);
   S.cam = { x: 0, z: 0, yaw: 0, pitch: VIEWS.street.pitch, dist: VIEWS.street.dist };
-  S.vel = [0, 0]; S.anim = null; S.keys.clear(); S.vis = [0, 0];
+  S.vel = [0, 0]; S.anim = null; S.hold = false; S.vis = [0, 0];
   S.roadName = sel.name || '';
   S.graph = new Graph(); S.tiles = new Map();
   $('rvx').hidden = false;
@@ -610,6 +712,9 @@ function close() {
   for (const [, e] of S.tiles) if (e.group) { R.scene.remove(e.group); disposeGroup(e.group); }
   S.tiles.clear(); S.graph = new Graph();
   clearNPC(S.traffic); clearNPC(S.peds);
+  for (const l of S.lms || []) { R.scene.remove(l.group); l.group.traverse((o) => o.isMesh && o.geometry.dispose()); }
+  for (const sp of S.lmLabels || []) { R.scene.remove(sp); sp.material.map.dispose(); sp.material.dispose(); }
+  S.lms = []; S.lmLabels = [];
   detachMini();
   $('rvx').hidden = true;
   document.documentElement.classList.remove('rvx-on');
@@ -698,22 +803,18 @@ function updateCamera(dt) {
     S.vel = [S.vel[0] * k, S.vel[1] * k];
     if (Math.hypot(S.vel[0], S.vel[1]) < 0.2) S.vel = [0, 0];
   }
-  // 키보드로 걷기·날기
-  if (S.keys.size) {
-    const K = S.keys, sp = Math.max(4, c.dist * 0.9) * dt;
-    const f = fwd(), r = rgt();
-    let mf = 0, mr = 0;
-    if (K.has('w') || K.has('arrowup')) mf++;
-    if (K.has('s') || K.has('arrowdown')) mf--;
-    if (K.has('d')) mr++;
-    if (K.has('a')) mr--;
-    if (K.has('arrowleft') || K.has('q')) c.yaw -= dt * 1.4;
-    if (K.has('arrowright') || K.has('e')) c.yaw += dt * 1.4;
-    if (K.has('r')) c.pitch = clamp(c.pitch + dt * 0.8, 0.02, 1.5);
-    if (K.has('f')) c.pitch = clamp(c.pitch - dt * 0.8, 0.02, 1.5);
-    if (K.has('+') || K.has('=')) c.dist = clamp(c.dist * Math.exp(-dt * 1.5), MIN_DIST, MAX_DIST);
-    if (K.has('-')) c.dist = clamp(c.dist * Math.exp(dt * 1.5), MIN_DIST, MAX_DIST);
-    c.x += (f[0] * mf + r[0] * mr) * sp; c.z += (f[1] * mf + r[1] * mr) * sp;
+  // 누르고 있는 동안 앞으로 걷기
+  if (S.hold) {
+    const f = fwd(), sp = Math.max(5, c.dist * 0.9) * dt;
+    c.x += f[0] * sp; c.z += f[1] * sp;
+  }
+  if (R.cursor && R.cursor.userData.pulse) {
+    const u = R.cursor.userData;
+    u.pulse = Math.max(0, u.pulse - dt * 1.6);
+    const k = clamp(Math.hypot(R.cursor.position.x - c.x, R.cursor.position.z - c.z) * 0.02 + 0.8, 0.8, 8) * (1.6 - u.pulse * 0.6);
+    R.cursor.scale.set(k, k, k);
+    R.cursor.material.opacity = 0.85 * u.pulse;
+    if (!u.pulse) { R.cursor.visible = false; R.cursor.material.opacity = 0.85; }
   }
   applyCamera();
 }
@@ -751,6 +852,7 @@ function step(dt) {
     marker && marker.setLngLat(ll).setRotation((c.yaw * 180) / Math.PI);
     window.rvMap.jumpTo({ center: ll, zoom: clamp(17.5 - Math.log2(Math.max(1, c.dist / 15)), 13, 17.5) });
   }
+  updateLabels();
   // 주변 차·사람
   if (S.graph.tiles.size && !S.anim) {
     spawnAround(S.traffic, 'car', S.quality === 'low' ? 6 : 14);
@@ -780,6 +882,8 @@ function step(dt) {
     const sc = R.sun.shadow.camera;
     sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.far = 900 + ext;
     sc.updateProjectionMatrix();
+    R.sun.shadow.normalBias = 0.5 * (ext / 130);
+    R.sun.shadow.bias = -0.0004 * (ext / 130);
   }
   if (R.scene.fog) {
     const night = S.timeKey === 'night';

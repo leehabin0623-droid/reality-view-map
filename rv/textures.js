@@ -114,3 +114,34 @@ export function roof() {
   noise(g, 256, 256, '#9c9d9b', 0.2, 6000, 2, 41);
   return tex(c);
 }
+
+/* 1층 상가: 가로 8칸(24m) × 높이 1칸(4.5m), 간판 + 유리 진열창 */
+const SIGN = ['#d7263d', '#1b998b', '#2e86de', '#f46036', '#6a4c93', '#e1bc29', '#2d3047', '#ff7f11', '#0f9d58', '#c2185b'];
+export function shopfront(night = false) {
+  const [c, g] = canvas(512, 128);
+  const R = rnd(night ? 77 : 77);
+  g.fillStyle = night ? '#000' : '#3b3f45'; g.fillRect(0, 0, 512, 128);
+  for (let i = 0; i < 8; i++) {
+    const x = i * 64;
+    const col = SIGN[(R() * SIGN.length) | 0];
+    // 간판
+    g.fillStyle = col; g.fillRect(x + 2, 6, 60, 30);
+    g.fillStyle = night ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.9)';
+    const n = 2 + ((R() * 3) | 0);
+    for (let k = 0; k < n; k++) g.fillRect(x + 10 + k * (44 / n), 14, 44 / n - 4, 14); // 글자 덩어리
+    // 진열창
+    const lit = night ? (R() < 0.8 ? 1 : 0.15) : 0;
+    const grd = g.createLinearGradient(0, 40, 0, 128);
+    if (night) { grd.addColorStop(0, `rgba(255,236,200,${lit})`); grd.addColorStop(1, `rgba(255,210,150,${lit * 0.8})`); }
+    else { grd.addColorStop(0, '#9fb3c4'); grd.addColorStop(1, '#4c5a66'); }
+    g.fillStyle = grd; g.fillRect(x + 3, 42, 58, 84);
+    if (!night) {
+      g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(x + 8, 46, 10, 76);
+      g.fillStyle = '#2a2d31'; g.fillRect(x + 31, 42, 2, 84); // 문틀
+    } else if (!lit) { g.fillStyle = col; g.fillRect(x + 2, 6, 60, 30); }
+  }
+  if (night) { // 간판은 밤에 빛남
+    for (let i = 0; i < 8; i++) { g.globalCompositeOperation = 'source-over'; }
+  }
+  return tex(c);
+}
