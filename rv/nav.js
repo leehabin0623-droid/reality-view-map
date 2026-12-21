@@ -1,15 +1,40 @@
 // 도로 그래프 위를 움직이는 이동 장치 (내 차, 보행자, 주변 차량)
-const CELL = 4;
+const CELL = 4, BC = 25;
+function inRing(x, z, r) {
+  let ins = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const a = r[i], b = r[j];
+    if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) ins = !ins;
+  }
+  return ins;
+}
 
 export class Graph {
   constructor() { this.tiles = new Map(); }
-  addTile(key, lines, names) {
-    const h = new Map(), nh = new Map();
+  addTile(key, lines, names, blds = []) {
+    const h = new Map(), nh = new Map(), bh = new Map();
+    for (const b of blds) {
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+      for (const p of b.ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+      for (let x = Math.floor(x0 / BC); x <= Math.floor(x1 / BC); x++) for (let z = Math.floor(z0 / BC); z <= Math.floor(z1 / BC); z++) {
+        const k = x + ',' + z; let l = bh.get(k); if (!l) bh.set(k, (l = [])); l.push(b);
+      }
+    }
     for (const L of lines) L.pts.forEach((p, i) => push(h, p, { L, i }));
     for (const N of names) N.pts.forEach((p, i) => { if (i + 1 < N.pts.length) push(nh, p, { N, i }); });
-    this.tiles.set(key, { lines, names, h, nh });
+    this.tiles.set(key, { lines, names, h, nh, bh });
   }
   removeTile(key) { this.tiles.delete(key); }
+  /** (x, y, z) 가 건물 안인지 */
+  solidAt(x, y, z) {
+    const k = Math.floor(x / BC) + ',' + Math.floor(z / BC);
+    for (const t of this.tiles.values()) {
+      const l = t.bh.get(k);
+      if (!l) continue;
+      for (const b of l) if (y < b.top + 1 && y > b.bottom - 1 && inRing(x, z, b.ring)) return true;
+    }
+    return false;
+  }
   near(p, r) {
     const out = [];
     const cx = Math.floor(p[0] / CELL), cz = Math.floor(p[1] / CELL);

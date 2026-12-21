@@ -11,6 +11,8 @@ import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js';
 import * as TX from './rv/textures.js';
 import { makeCar, makePerson } from './rv/models.js';
 
+const TOUCH = matchMedia('(pointer:coarse)').matches;
+
 const Z = 14;
 const C = 40075016.686;
 const WANT = new Set(['building', 'transportation', 'transportation_name', 'landcover', 'landuse', 'park', 'water']);
@@ -38,19 +40,19 @@ const QUALITY = {
   mid: { label: '보통', ratio: 1.5, shadow: 1024, bloom: true },
   low: { label: '절약', ratio: 1, shadow: 0, bloom: false }
 };
-const VIEWS = [
-  { label: '뒤에서', car: [15, 0.42], walk: [6.5, 0.36] },
-  { label: '높이서', car: [42, 0.95], walk: [22, 0.9] },
-  { label: '가까이', car: [8.5, 0.2], walk: [3.6, 0.18] }
-];
+const VIEWS = {
+  street: { label: '거리 시점', dist: 9, pitch: 0.12 },
+  sky: { label: '하늘 시점', dist: 230, pitch: 0.95 }
+};
+const MIN_DIST = 3, MAX_DIST = 900;
 
 /* ---------- 상태 ---------- */
 let R = null; // 렌더러 등 한 번만 만드는 것들
 const S = {
   open: false, mode: 'car', sel: null, O: null, tiles: new Map(), graph: new Graph(), tileUrl: null,
-  player: null, model: null, vis: null, visYaw: 0, speed: 0, target: 40, playing: true,
-  traffic: [], peds: [], timeKey: defaultTime(), quality: matchMedia('(pointer:coarse)').matches ? 'mid' : 'high', view: 0,
-  orbit: 0, pitchAdj: 0, zoomAdj: 1, lastInput: 0, nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0
+  cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, keys: new Set(), vis: [0, 0],
+  traffic: [], peds: [], timeKey: defaultTime(), quality: matchMedia('(pointer:coarse)').matches ? 'mid' : 'high',
+  nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0, shadowExt: 130
 };
 
 /* ---------- 좌표 ---------- */
@@ -72,76 +74,168 @@ function buildUI() {
   el.id = 'rvx';
   el.hidden = true;
   el.innerHTML = `
-    <canvas id="rvx-c" aria-label="리얼리티뷰 3D 화면"></canvas>
+    <canvas id="rvx-c" aria-label="리얼리티뷰 3D 화면. 끌어서 이동하고 두 손가락이나 휠로 확대해요"></canvas>
     <div class="rvx-top">
       <button id="rvx-back" type="button" aria-label="지도로 돌아가기">‹ 지도</button>
       <div class="rvx-road"><b id="rvx-name"></b><span id="rvx-sub"></span></div>
     </div>
     <div class="rvx-tools">
+      <button id="rvx-north" type="button" title="북쪽이 위로" aria-label="북쪽 보기"><span id="rvx-needle">N</span></button>
+      <button id="rvx-view" type="button" title="거리 높이 / 하늘에서 보기"></button>
       <button id="rvx-time" type="button" title="시간대 바꾸기"></button>
-      <button id="rvx-view" type="button" title="보는 위치 바꾸기"></button>
       <button id="rvx-q" type="button" title="화질 바꾸기"></button>
     </div>
-    <div class="rvx-speed"><b id="rvx-kmh">0</b><span>km/h</span></div>
-    <div class="rvx-ctrl">
-      <button id="rvx-left" type="button" aria-label="다음 갈림길에서 왼쪽">◀<small>좌회전</small></button>
-      <button id="rvx-minus" type="button" aria-label="느리게">−</button>
-      <button id="rvx-play" type="button" aria-label="멈추기">❚❚</button>
-      <button id="rvx-plus" type="button" aria-label="빠르게">+</button>
-      <button id="rvx-right" type="button" aria-label="다음 갈림길에서 오른쪽">▶<small>우회전</small></button>
+    <div class="rvx-zoom">
+      <button id="rvx-in" type="button" aria-label="가까이">+</button>
+      <button id="rvx-out" type="button" aria-label="멀리">−</button>
     </div>
+    <div class="rvx-help" id="rvx-help"></div>
     <div class="rvx-mini" id="rvx-mini"></div>
     <div class="rvx-toast" id="rvx-toast" hidden></div>
     <div class="rvx-load" id="rvx-load"><div class="spin"></div><span id="rvx-load-t">주변을 3D로 만드는 중…</span></div>`;
   document.body.appendChild(el);
 
+  $('rvx-help').innerHTML = TOUCH
+    ? '한 손가락으로 끌어 이동 · 두 손가락으로 확대·회전 · 두 손가락 위아래로 기울이기 · 두 번 탭하면 다가가기'
+    : '끌어서 이동 · 오른쪽 버튼(또는 Ctrl)+끌기로 회전·기울이기 · 휠로 확대 · 더블클릭하면 다가가기 · W A S D 로 걷기';
+
   $('rvx-back').onclick = close;
-  $('rvx-time').onclick = () => { setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]); };
-  $('rvx-view').onclick = () => { S.view = (S.view + 1) % VIEWS.length; S.orbit = 0; S.pitchAdj = 0; S.zoomAdj = 1; syncButtons(); };
+  $('rvx-time').onclick = () => setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
   $('rvx-q').onclick = () => { const k = Object.keys(QUALITY); setQuality(k[(k.indexOf(S.quality) + 1) % k.length]); };
-  $('rvx-play').onclick = togglePlay;
-  $('rvx-plus').onclick = () => changeSpeed(1);
-  $('rvx-minus').onclick = () => changeSpeed(-1);
-  $('rvx-left').onclick = () => queueTurn('left');
-  $('rvx-right').onclick = () => queueTurn('right');
-
-  const cv = $('rvx-c');
-  const ptrs = new Map();
-  let pinch = 0;
-  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); S.lastInput = performance.now(); });
-  cv.addEventListener('pointermove', (e) => {
-    if (!ptrs.has(e.pointerId)) return;
-    const prev = ptrs.get(e.pointerId);
-    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-    S.lastInput = performance.now();
-    if (ptrs.size === 2) {
-      const [a, b] = [...ptrs.values()];
-      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (pinch) S.zoomAdj = clamp(S.zoomAdj * (pinch / d), 0.35, 4);
-      pinch = d;
-      return;
-    }
-    S.orbit -= (e.clientX - prev[0]) * 0.006;
-    S.pitchAdj = clamp(S.pitchAdj + (e.clientY - prev[1]) * 0.004, -0.35, 0.8);
-  });
-  const up = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = 0; };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-  cv.addEventListener('wheel', (e) => { e.preventDefault(); S.zoomAdj = clamp(S.zoomAdj * Math.exp(e.deltaY * 0.001), 0.35, 4); S.lastInput = performance.now(); }, { passive: false });
-  cv.addEventListener('dblclick', () => { S.orbit = 0; S.pitchAdj = 0; S.zoomAdj = 1; });
-
-  window.addEventListener('keydown', (e) => {
-    if (!S.open) return;
-    if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowLeft') queueTurn('left');
-    else if (e.key === 'ArrowRight') queueTurn('right');
-    else if (e.key === 'ArrowUp') changeSpeed(1);
-    else if (e.key === 'ArrowDown') changeSpeed(-1);
-    else if (e.key === ' ') togglePlay();
-    else return;
-    e.preventDefault();
-  });
+  $('rvx-view').onclick = () => {
+    const v = S.cam.dist > 60 ? VIEWS.street : VIEWS.sky;
+    flyTo({ dist: v.dist, pitch: v.pitch });
+  };
+  $('rvx-north').onclick = () => flyTo({ yaw: 0 });
+  $('rvx-in').onclick = () => flyTo({ dist: clamp(S.cam.dist * 0.6, MIN_DIST, MAX_DIST) }, 0.35);
+  $('rvx-out').onclick = () => flyTo({ dist: clamp(S.cam.dist / 0.6, MIN_DIST, MAX_DIST) }, 0.35);
+  setupControls($('rvx-c'));
   window.addEventListener('resize', () => S.open && resize());
 }
+
+/* ---------- 마우스·터치 조작 ---------- */
+const ray = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function groundHit(cx, cy) {
+  applyCamera();
+  const ndc = new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, R.camera);
+  const h = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(groundPlane, h)) return null;
+  if (h.distanceTo(R.camera.position) > Math.max(400, S.cam.dist * 6)) return null;
+  return h;
+}
+function fwd() { return [Math.sin(S.cam.yaw), -Math.cos(S.cam.yaw)]; }
+function rgt() { return [Math.cos(S.cam.yaw), Math.sin(S.cam.yaw)]; }
+function panScreen(dx, dy) { // 바닥을 못 잡을 때(수평에 가까운 시점) 쓰는 이동
+  const k = Math.max(0.05, S.cam.dist * 0.0022);
+  const f = fwd(), r = rgt();
+  const m = 1 / Math.max(0.35, Math.sin(S.cam.pitch));
+  S.cam.x += -r[0] * dx * k + f[0] * dy * k * m;
+  S.cam.z += -r[1] * dx * k + f[1] * dy * k * m;
+}
+function zoomAt(cx, cy, factor) {
+  const c = S.cam;
+  const nd = clamp(c.dist * factor, MIN_DIST, MAX_DIST);
+  if (nd === c.dist && factor < 1) { // 가장 가까이에서 더 들어가면 앞으로 걷기
+    const f = fwd(); c.x += f[0] * 2.5; c.z += f[1] * 2.5; return;
+  }
+  const h = cx == null ? null : groundHit(cx, cy);
+  const ratio = nd / c.dist;
+  if (factor > 1 && c.pitch < 0.6) c.pitch = Math.min(0.6, c.pitch + (factor - 1) * 0.25); // 멀어질수록 조금씩 위에서 보기
+  if (h) { c.x = h.x + (c.x - h.x) * ratio; c.z = h.z + (c.z - h.z) * ratio; }
+  c.dist = nd;
+}
+
+function setupControls(cv) {
+  const P = new Map();
+  let mode = null, grab = null, g0 = null, lastTap = 0, lastMove = 0;
+  const now = () => performance.now();
+  const gestureState = () => {
+    const [a, b] = [...P.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, ady: a.y - a.py, bdy: b.y - b.py };
+  };
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY });
+    S.anim = null; S.vel = [0, 0];
+    hideHelp();
+    if (P.size === 1) {
+      mode = e.button === 2 || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey ? 'rotate' : 'pan';
+      const h = mode === 'pan' ? groundHit(e.clientX, e.clientY) : null;
+      grab = h ? [h.x, h.z] : null;
+      if (e.pointerType !== 'mouse') {
+        const t = now();
+        if (t - lastTap < 300) doubleTap(e.clientX, e.clientY);
+        lastTap = t;
+      }
+    } else if (P.size === 2) { mode = 'gesture'; g0 = gestureState(); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = P.get(e.pointerId);
+    if (!p) return;
+    p.px = p.x; p.py = p.y; p.x = e.clientX; p.y = e.clientY;
+    const dx = p.x - p.px, dy = p.y - p.py;
+    const t = now(), dt = Math.max(0.008, (t - lastMove) / 1000); lastMove = t;
+    if (mode === 'pan' && P.size === 1) {
+      const bx = S.cam.x, bz = S.cam.z;
+      const h = grab && groundHit(p.x, p.y);
+      if (h) { S.cam.x += grab[0] - h.x; S.cam.z += grab[1] - h.z; }
+      else { panScreen(dx, dy); const h2 = groundHit(p.x, p.y); grab = h2 ? [h2.x, h2.z] : null; }
+      S.vel = [(S.cam.x - bx) / dt, (S.cam.z - bz) / dt];
+    } else if (mode === 'rotate' && P.size === 1) {
+      S.cam.yaw -= dx * 0.006;
+      S.cam.pitch = clamp(S.cam.pitch + dy * 0.004, 0.02, 1.5);
+    } else if (mode === 'gesture' && P.size === 2) {
+      const g = gestureState();
+      const sameDir = Math.sign(g.ady) === Math.sign(g.bdy) && Math.abs(g.ady) > Math.abs(dx) && Math.abs(g.d - g0.d) < 6;
+      if (sameDir) S.cam.pitch = clamp(S.cam.pitch + (g.my - g0.my) * 0.005, 0.02, 1.5);
+      else {
+        zoomAt(g.mx, g.my, g0.d / g.d);
+        S.cam.yaw -= angDiff(g0.ang, g.ang);
+        panScreen(g.mx - g0.mx, g.my - g0.my);
+      }
+      g0 = g;
+    }
+  });
+  const up = (e) => {
+    P.delete(e.pointerId);
+    if (P.size === 1) { mode = 'pan'; const q = [...P.values()][0]; const h = groundHit(q.x, q.y); grab = h ? [h.x, h.z] : null; }
+    if (P.size === 0) { mode = null; if (now() - lastMove > 80) S.vel = [0, 0]; }
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault(); S.anim = null; hideHelp();
+    zoomAt(e.clientX, e.clientY, Math.exp(clamp(e.deltaY, -120, 120) * 0.0018));
+  }, { passive: false });
+  cv.addEventListener('dblclick', (e) => doubleTap(e.clientX, e.clientY));
+
+  const KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '+', '-', '=']);
+  window.addEventListener('keydown', (e) => {
+    if (!S.open) return;
+    if (e.key === 'Escape') { close(); return; }
+    const k = e.key.toLowerCase();
+    if (!KEYS.has(k)) return;
+    S.keys.add(k); S.anim = null; hideHelp(); e.preventDefault();
+  });
+  window.addEventListener('keyup', (e) => S.keys.delete(e.key.toLowerCase()));
+  window.addEventListener('blur', () => S.keys.clear());
+}
+
+function doubleTap(cx, cy) {
+  const h = groundHit(cx, cy);
+  if (!h) return;
+  flyTo({ x: h.x, z: h.z, dist: clamp(S.cam.dist * 0.45, 6, MAX_DIST) });
+}
+
+function hideHelp() { const h = $('rvx-help'); if (h && !h.classList.contains('off')) setTimeout(() => h.classList.add('off'), 2500); }
+
+function flyTo(to, dur = 0.8) {
+  S.vel = [0, 0];
+  S.anim = { from: { ...S.cam }, to: { ...S.cam, ...to }, t: 0, dur };
+}
+
 
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
@@ -297,9 +391,6 @@ function setTime(k) {
   } else R.envRT = R.pmrem.fromScene(R.envScene, 0.02);
   scene.environment = R.envRT.texture;
   scene.environmentIntensity = T.env;
-  if (S.model && S.model.userData.headLight) {
-    S.model.userData.headLight.intensity = night >= 1 ? 140 : 0;
-  }
   updateBloom();
   syncButtons();
 }
@@ -307,9 +398,7 @@ function setTime(k) {
 function syncButtons() {
   $('rvx-time').textContent = TIMES[S.timeKey].label;
   $('rvx-q').textContent = QUALITY[S.quality].label;
-  $('rvx-view').textContent = VIEWS[S.view].label;
-  $('rvx-play').textContent = S.playing ? '❚❚' : '▶';
-  $('rvx-play').setAttribute('aria-label', S.playing ? '멈추기' : '출발');
+  $('rvx-view').textContent = S.cam.dist > 60 ? VIEWS.street.label : VIEWS.sky.label;
 }
 
 function toast(msg, ms = 2200) {
@@ -317,21 +406,6 @@ function toast(msg, ms = 2200) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast.h);
   if (ms) toast.h = setTimeout(() => (t.hidden = true), ms);
-}
-
-function togglePlay() { S.playing = !S.playing; syncButtons(); }
-function changeSpeed(d) {
-  if (S.mode === 'car') S.target = clamp(S.target + d * 10, 10, 110);
-  else S.target = clamp(S.target + d * 2, 2, 20);
-  if (!S.playing) { S.playing = true; syncButtons(); }
-  toast(`목표 속도 ${S.target} km/h`, 1200);
-}
-function queueTurn(dir) {
-  if (!S.player) return;
-  if (S.player.turn === dir) { S.player.turn = null; toast('예약을 취소했어요', 1200); return; }
-  S.player.turn = dir;
-  toast(`다음 갈림길에서 ${dir === 'left' ? '왼쪽' : '오른쪽'}으로 갈게요`, 0);
-  if (!S.playing) { S.playing = true; syncButtons(); }
 }
 
 /* ---------- 타일 불러오기 ---------- */
@@ -388,7 +462,7 @@ function loadTile(t) {
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
       entry.group = res.group; entry.lamps = res.lamps;
       R.scene.add(res.group);
-      S.graph.addTile(t.key, res.lines, res.names);
+      S.graph.addTile(t.key, res.lines, res.names, res.blds);
       entry.state = 'ready';
     } catch (err) {
       console.error(err);
@@ -455,7 +529,7 @@ function updateNPC(list, dt, kind) {
     const n = list[i];
     // 내 차 바로 앞에서는 속도를 줄여서 겹치지 않게
     let v = n.speed;
-    if (kind === 'car' && S.mode === 'car') {
+    if (kind === 'car' && S.cam.dist < 6) {
       const q = n.m.position();
       const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
       if (d < 9) v *= 0.3;
@@ -489,38 +563,20 @@ async function open(sel) {
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
   S.O = makeOrigin(sel.lngLat);
   S.leftHand = isLeftHand(sel.lngLat);
-  S.target = S.mode === 'car' ? 40 : 5; S.speed = 0; S.playing = true;
-  S.orbit = 0; S.pitchAdj = 0; S.zoomAdj = 1; S.roadName = sel.name || '';
+  S.cam = { x: 0, z: 0, yaw: 0, pitch: VIEWS.street.pitch, dist: VIEWS.street.dist };
+  S.vel = [0, 0]; S.anim = null; S.keys.clear(); S.vis = [0, 0];
+  S.roadName = sel.name || '';
   S.graph = new Graph(); S.tiles = new Map();
   $('rvx').hidden = false;
   document.documentElement.classList.add('rvx-on');
+  $('rvx-help').classList.remove('off');
   $('rvx-load').hidden = false; $('rvx-load-t').textContent = '주변을 3D로 만드는 중…';
-  $('rvx-name').textContent = S.roadName || (S.mode === 'car' ? '이름 없는 도로' : '보행로');
-  $('rvx-sub').textContent = S.mode === 'car' ? '차도 · 자동 주행' : '인도 · 걷기';
-  $('rvx-left').querySelector('small').textContent = S.mode === 'car' ? '좌회전' : '왼쪽';
-  $('rvx-right').querySelector('small').textContent = S.mode === 'car' ? '우회전' : '오른쪽';
+  $('rvx-name').textContent = S.roadName || (sel.walk ? '보행로' : '이름 없는 도로');
+  $('rvx-sub').textContent = sel.walk ? '인도에서 둘러보기' : '도로에서 둘러보기';
   setQuality(S.quality);
   setTime(S.timeKey);
   attachMini(sel.lngLat);
-
-  // 모델
-  if (S.model) R.scene.remove(S.model);
-  const inner = S.mode === 'car' ? makeCar('#f4f5f6', true) : makePerson('#2f7bff', true);
-  const pivot = new THREE.Group(); pivot.add(inner);
-  if (S.mode === 'car') {
-    const hl = new THREE.SpotLight('#eef4ff', 0, 80, 0.5, 0.6, 1.4);
-    hl.position.set(2.2, 0.8, 0); hl.target.position.set(25, 0, 0);
-    inner.add(hl); inner.add(hl.target);
-    pivot.userData.headLight = hl;
-  }
-  pivot.userData.inner = inner;
-  S.model = pivot;
-  R.scene.add(pivot);
-  setTime(S.timeKey);
-
-  S.vis = [0, 0];
-  pivot.position.set(0, 0, 0);
-  placeCamera(0, true);
+  applyCamera();
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
   S.raf = requestAnimationFrame(loop);
@@ -530,29 +586,20 @@ async function open(sel) {
   let done = 0;
   await Promise.all(first.map((t) => loadTile(t).then(() => { done++; if (sid === session.id) $('rvx-load-t').textContent = `주변을 3D로 만드는 중… ${done}/${first.length}`; })));
   if (sid !== session.id) return;
-  if (!placePlayer([0, 0], sel)) {
-    $('rvx-load-t').textContent = '이 근처 도로 정보를 불러오지 못했어요. 다른 길을 골라 주세요.';
-    return;
+  if (!S.graph.tiles.size) { $('rvx-load-t').textContent = '이 근처 지도를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.'; return; }
+  // 고른 길 방향을 바라보며 시작
+  const seg = S.graph.nearestSegment([0, 0], 40, (L) => !L.tunnel && (L.cls === sel.cls || !sel.cls)) || S.graph.nearestSegment([0, 0], 80, (L) => !L.tunnel);
+  if (seg) {
+    const a = seg.L.pts[seg.i], b = seg.L.pts[seg.i + 1];
+    const dir = seg.L.oneway === -1 ? -1 : 1;
+    S.cam.yaw = bearingOf((b[0] - a[0]) * dir, (b[1] - a[1]) * dir);
+    S.cam.x = a[0] + (b[0] - a[0]) * seg.t; S.cam.z = a[1] + (b[1] - a[1]) * seg.t;
+    if (sel.walk === false && seg.L.car) { // 차도라면 인도 쪽이 아닌 도로 가운데에서 시작
+      S.cam.dist = Math.max(VIEWS.street.dist, seg.L.hw * 1.2);
+    }
   }
   $('rvx-load').hidden = true;
-  streamAround(S.vis);
-}
-
-function placePlayer(p, sel) {
-  const m = new Mover(S.graph, S.mode, {
-    leftHand: S.leftHand,
-    onJunction: () => { $('rvx-toast').hidden = true; }
-  });
-  const same = (L) => m.accept(L) && (!sel || L.cls === sel.cls);
-  const seg = S.graph.nearestSegment(p, 30, same) || S.graph.nearestSegment(p, 120, (L) => m.accept(L));
-  if (!seg) return false;
-  const dir = S.mode === 'car' && seg.L.oneway ? seg.L.oneway : 1;
-  m.place(seg.L, seg.i, seg.t, dir);
-  S.player = m;
-  S.vis = m.position();
-  S.visYaw = m.heading();
-  placeCamera(0, true);
-  return true;
+  streamAround([S.cam.x, S.cam.z]);
 }
 
 function close() {
@@ -563,8 +610,6 @@ function close() {
   for (const [, e] of S.tiles) if (e.group) { R.scene.remove(e.group); disposeGroup(e.group); }
   S.tiles.clear(); S.graph = new Graph();
   clearNPC(S.traffic); clearNPC(S.peds);
-  if (S.model) { R.scene.remove(S.model); S.model = null; }
-  S.player = null;
   detachMini();
   $('rvx').hidden = true;
   document.documentElement.classList.remove('rvx-on');
@@ -574,21 +619,21 @@ function close() {
 function attachMini(lngLat) {
   const map = window.rvMap; if (!map) return;
   const el = $('map');
-  mapState = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), next: el.nextSibling };
+  mapState = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
   $('rvx-mini').appendChild(el);
   map.resize();
   map.jumpTo({ center: lngLat, zoom: 16, bearing: 0, pitch: 0 });
   if (!marker) {
     const m = document.createElement('div');
     m.className = 'rvx-marker';
-    m.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2l7 18-7-4-7 4z" fill="#2f7bff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    m.innerHTML = '<svg viewBox="0 0 40 40" width="40" height="40"><path d="M20 20 L8 2 A22 22 0 0 1 32 2 Z" fill="rgba(47,123,255,.35)"/><circle cx="20" cy="20" r="6" fill="#2f7bff" stroke="#fff" stroke-width="2.5"/></svg>';
     marker = new maplibregl.Marker({ element: m, rotationAlignment: 'map' });
   }
   marker.setLngLat(lngLat).addTo(map);
   if (!miniHandler) {
     miniHandler = (e) => {
       if (!S.open) return false;
-      teleport([e.lngLat.lng, e.lngLat.lat]);
+      goTo([e.lngLat.lng, e.lngLat.lat]);
       return 'keep';
     };
     (window.rvOnClick = window.rvOnClick || []).unshift(miniHandler);
@@ -597,117 +642,153 @@ function attachMini(lngLat) {
 
 function detachMini() {
   const map = window.rvMap; if (!map || !mapState) return;
-  const el = $('map');
-  document.body.insertBefore(el, document.body.firstChild);
+  document.body.insertBefore($('map'), document.body.firstChild);
   if (marker) marker.remove();
   map.resize();
   map.jumpTo({ center: mapState.center, zoom: mapState.zoom, bearing: mapState.bearing, pitch: mapState.pitch });
   mapState = null;
 }
 
-async function teleport(lngLat) {
+async function goTo(lngLat) {
   const p = toLocal(lngLat);
   const sid = session.id;
-  toast('그 위치로 이동하는 중…', 0);
+  const far = Math.hypot(p[0] - S.cam.x, p[1] - S.cam.z) > 600;
+  if (far) toast('그 위치를 불러오는 중…', 0);
   await Promise.all(neededTiles(p, 300).map(loadTile));
   if (sid !== session.id) return;
-  if (placePlayer(p, null)) { clearNPC(S.traffic); clearNPC(S.peds); toast('여기서 다시 출발해요', 1500); streamAround(S.vis); }
-  else toast('그 근처에는 갈 수 있는 길이 없어요', 1800);
+  if (far) { clearNPC(S.traffic); clearNPC(S.peds); toast('도착했어요', 1200); S.cam.x = p[0]; S.cam.z = p[1]; }
+  else flyTo({ x: p[0], z: p[1] });
+}
+
+/* ---------- 카메라 ---------- */
+function applyCamera() {
+  const c = S.cam;
+  const f = fwd();
+  const tx = c.x, tz = c.z, ty = 1.5;
+  const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+  // 건물 벽을 뚫고 들어가지 않도록 카메라를 당기기
+  let d = c.dist;
+  const dx = -f[0] * cp, dy = sp, dz = -f[1] * cp;
+  if (!S.graph.solidAt(tx, ty, tz)) {
+    const stepL = Math.max(0.8, Math.min(c.dist, 400) / 200);
+    for (let s = stepL; s <= Math.min(c.dist, 400); s += stepL) {
+      if (S.graph.solidAt(tx + dx * s, ty + dy * s, tz + dz * s)) { d = Math.max(1.2, s - 1.2); break; }
+    }
+  }
+  R.camera.position.set(tx + dx * d, ty + dy * d, tz + dz * d);
+  R.camera.lookAt(tx, ty, tz);
+  R.camera.updateMatrixWorld();
+}
+
+function updateCamera(dt) {
+  const c = S.cam;
+  if (S.anim) {
+    const A = S.anim;
+    A.t = Math.min(1, A.t + dt / A.dur);
+    const e = A.t < 0.5 ? 2 * A.t * A.t : 1 - Math.pow(-2 * A.t + 2, 2) / 2;
+    for (const k of ['x', 'z', 'pitch']) c[k] = A.from[k] + (A.to[k] - A.from[k]) * e;
+    c.dist = Math.exp(Math.log(A.from.dist) + (Math.log(A.to.dist) - Math.log(A.from.dist)) * e);
+    c.yaw = A.from.yaw + angDiff(A.from.yaw, A.to.yaw) * e;
+    if (A.t >= 1) S.anim = null;
+  }
+  // 손을 뗀 뒤 미끄러지듯 멈추기
+  if (S.vel[0] || S.vel[1]) {
+    c.x += S.vel[0] * dt; c.z += S.vel[1] * dt;
+    const k = Math.exp(-dt * 5);
+    S.vel = [S.vel[0] * k, S.vel[1] * k];
+    if (Math.hypot(S.vel[0], S.vel[1]) < 0.2) S.vel = [0, 0];
+  }
+  // 키보드로 걷기·날기
+  if (S.keys.size) {
+    const K = S.keys, sp = Math.max(4, c.dist * 0.9) * dt;
+    const f = fwd(), r = rgt();
+    let mf = 0, mr = 0;
+    if (K.has('w') || K.has('arrowup')) mf++;
+    if (K.has('s') || K.has('arrowdown')) mf--;
+    if (K.has('d')) mr++;
+    if (K.has('a')) mr--;
+    if (K.has('arrowleft') || K.has('q')) c.yaw -= dt * 1.4;
+    if (K.has('arrowright') || K.has('e')) c.yaw += dt * 1.4;
+    if (K.has('r')) c.pitch = clamp(c.pitch + dt * 0.8, 0.02, 1.5);
+    if (K.has('f')) c.pitch = clamp(c.pitch - dt * 0.8, 0.02, 1.5);
+    if (K.has('+') || K.has('=')) c.dist = clamp(c.dist * Math.exp(-dt * 1.5), MIN_DIST, MAX_DIST);
+    if (K.has('-')) c.dist = clamp(c.dist * Math.exp(dt * 1.5), MIN_DIST, MAX_DIST);
+    c.x += (f[0] * mf + r[0] * mr) * sp; c.z += (f[1] * mf + r[1] * mr) * sp;
+  }
+  applyCamera();
 }
 
 /* ---------- 매 프레임 ---------- */
-function placeCamera(dt, snap) {
-  const v = VIEWS[S.view][S.mode];
-  const dist = v[0] * S.zoomAdj;
-  const pitch = clamp(v[1] + S.pitchAdj, 0.06, 1.35);
-  const yaw = S.visYaw + S.orbit;
-  const fx = Math.sin(yaw), fz = -Math.cos(yaw);
-  const [x, z] = S.vis;
-  const tgt = new THREE.Vector3(x + fx * (S.mode === 'car' ? 5 : 2), S.mode === 'car' ? 1.2 : 1.3, z + fz * (S.mode === 'car' ? 5 : 2));
-  const pos = new THREE.Vector3(x - fx * dist * Math.cos(pitch), (S.mode === 'car' ? 1.4 : 1.5) + dist * Math.sin(pitch), z - fz * dist * Math.cos(pitch));
-  const cam = R.camera;
-  if (snap) { cam.position.copy(pos); }
-  else cam.position.lerp(pos, 1 - Math.exp(-dt * 6));
-  cam.lookAt(tgt);
-}
-
 function loop(now) {
   if (!S.open) return;
   S.raf = requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - S.last) / 1000 || 0.016);
   S.last = now;
-  step(dt, now);
+  step(dt);
   render();
 }
 
-function step(dt, now) {
-  const P = S.player;
-  if (P) {
-    const tgt = S.playing ? S.target / 3.6 : 0;
-    S.speed += (tgt - S.speed) * (1 - Math.exp(-dt * (tgt > S.speed ? 0.9 : 2.2)));
-    if (S.speed < 0.02 && !S.playing) S.speed = 0;
-    try { P.advance(S.speed * dt); } catch (e) { console.error(e); }
-    const pos = P.position();
-    const k = 1 - Math.exp(-dt * 7);
-    S.vis = [S.vis[0] + (pos[0] - S.vis[0]) * k, S.vis[1] + (pos[1] - S.vis[1]) * k];
-    S.visYaw += angDiff(S.visYaw, P.heading()) * (1 - Math.exp(-dt * 4));
-    S.model.position.set(S.vis[0], 0, S.vis[1]);
-    const inner = S.model.userData.inner;
-    S.model.rotation.y = Math.PI / 2 - S.visYaw;
-    if (S.mode === 'walk') {
-      S.walkPh = (S.walkPh || 0) + dt * S.speed * 4.2;
-      swing(inner, S.walkPh);
-    }
-    $('rvx-kmh').textContent = Math.round(S.speed * 3.6);
+function step(dt) {
+  updateCamera(dt);
+  const c = S.cam;
+  S.vis = [c.x, c.z];
+  $('rvx-needle').style.transform = `rotate(${(-c.yaw * 180) / Math.PI}deg)`;
 
-    // 사람이 화면을 돌린 뒤 3초가 지나면 천천히 원래 시점으로
-    if (now - S.lastInput > 3000) S.orbit *= Math.exp(-dt * 1.2);
-
-    S.loadT -= dt;
-    if (S.loadT <= 0) { S.loadT = 1; streamAround(S.vis); }
-    S.nameT -= dt;
-    if (S.nameT <= 0) {
-      S.nameT = 0.6;
-      const nm = S.graph.nameAt(S.vis, S.mode === 'car' ? 14 : 22);
-      if (nm && nm !== S.roadName) { S.roadName = nm; }
-      const label = S.roadName || (S.mode === 'car' ? '이름 없는 도로' : '보행로');
-      $('rvx-name').textContent = S.mode === 'walk' && P.L.car ? `${label} 옆 인도` : label;
-    }
-    S.miniT -= dt;
-    if (S.miniT <= 0 && window.rvMap) {
-      S.miniT = 0.25;
-      const ll = toLngLat(S.vis);
-      marker && marker.setLngLat(ll).setRotation((S.visYaw * 180) / Math.PI);
-      window.rvMap.jumpTo({ center: ll });
-    }
-    // 주변 차·사람
-    if (S.graph.tiles.size) {
-      spawnAround(S.traffic, 'car', S.quality === 'low' ? 6 : 14);
-      spawnAround(S.peds, 'walk', S.quality === 'low' ? 4 : 12);
-    }
-    updateNPC(S.traffic, dt, 'car');
-    updateNPC(S.peds, dt, 'walk');
-    // 밤: 가까운 가로등에 불빛 붙이기
-    S.lampT -= dt;
-    if (S.lampT <= 0 && S.timeKey === 'night') {
-      S.lampT = 0.7;
-      const all = [];
-      for (const e of S.tiles.values()) for (const l of e.lamps) {
-        const d = Math.hypot(l[0] - S.vis[0], l[1] - S.vis[1]);
-        if (d < 90) all.push([d, l]);
-      }
-      all.sort((a, b) => a[0] - b[0]);
-      R.lampLights.forEach((L, i) => {
-        const l = all[i];
-        if (l) { L.position.set(l[1][0], 7.4, l[1][1]); L.visible = true; } else L.visible = false;
-      });
-    }
+  S.loadT -= dt;
+  if (S.loadT <= 0) { S.loadT = 0.8; streamAround(S.vis); }
+  S.nameT -= dt;
+  if (S.nameT <= 0) {
+    S.nameT = 0.5;
+    const nm = S.graph.nameAt(S.vis, 30);
+    if (nm) S.roadName = nm;
+    $('rvx-name').textContent = S.roadName || '이름 없는 길';
+    syncButtons();
   }
-  placeCamera(dt, false);
-  // 그림자 상자를 차 주변으로
+  S.miniT -= dt;
+  if (S.miniT <= 0 && window.rvMap) {
+    S.miniT = 0.2;
+    const ll = toLngLat(S.vis);
+    marker && marker.setLngLat(ll).setRotation((c.yaw * 180) / Math.PI);
+    window.rvMap.jumpTo({ center: ll, zoom: clamp(17.5 - Math.log2(Math.max(1, c.dist / 15)), 13, 17.5) });
+  }
+  // 주변 차·사람
+  if (S.graph.tiles.size && !S.anim) {
+    spawnAround(S.traffic, 'car', S.quality === 'low' ? 6 : 14);
+    spawnAround(S.peds, 'walk', S.quality === 'low' ? 4 : 12);
+  }
+  updateNPC(S.traffic, dt, 'car');
+  updateNPC(S.peds, dt, 'walk');
+  // 밤: 가까운 가로등에 불빛 붙이기
+  S.lampT -= dt;
+  if (S.lampT <= 0 && S.timeKey === 'night') {
+    S.lampT = 0.7;
+    const all = [];
+    for (const e of S.tiles.values()) for (const l of e.lamps) {
+      const d = Math.hypot(l[0] - S.vis[0], l[1] - S.vis[1]);
+      if (d < 120) all.push([d, l]);
+    }
+    all.sort((a, b) => a[0] - b[0]);
+    R.lampLights.forEach((L, i) => {
+      const l = all[i];
+      if (l) { L.position.set(l[1][0], 7.4, l[1][1]); L.visible = true; } else L.visible = false;
+    });
+  }
+  // 그림자 상자와 안개를 보는 높이에 맞추기
+  const ext = clamp(c.dist * 1.4, 130, 600);
+  if (Math.abs(ext - S.shadowExt) > 25) {
+    S.shadowExt = ext;
+    const sc = R.sun.shadow.camera;
+    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.far = 900 + ext;
+    sc.updateProjectionMatrix();
+  }
+  if (R.scene.fog) {
+    const night = S.timeKey === 'night';
+    R.scene.fog.near = (night ? 120 : 260) + c.dist;
+    R.scene.fog.far = (night ? 900 : 1500) + c.dist * 1.5;
+  }
   const sd = R.sunDir || new THREE.Vector3(0, 1, 0);
-  R.sun.target.position.set(S.vis[0], 0, S.vis[1]);
-  R.sun.position.set(S.vis[0] + sd.x * 400, Math.max(60, sd.y * 400), S.vis[1] + sd.z * 400);
+  R.sun.target.position.set(c.x, 0, c.z);
+  R.sun.position.set(c.x + sd.x * 500, Math.max(60, sd.y * 500), c.z + sd.z * 500);
   R.sky.position.copy(R.camera.position);
   R.stars.position.copy(R.camera.position);
 }
@@ -719,7 +800,7 @@ function render() {
 
 window.openRealityView = open;
 window.closeRealityView = close;
-window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat };
+window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo };
 // 시트가 이미 열려 있으면 버튼을 켜 준다
 const rvBtn = document.getElementById('rv');
 if (rvBtn) { rvBtn.disabled = false; const note = document.getElementById('note'); if (note) note.textContent = ''; }

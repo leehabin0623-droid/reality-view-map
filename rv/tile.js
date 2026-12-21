@@ -179,7 +179,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     asphalt: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), yellow: new Buf(),
     grass: new Buf(), wood: new Buf(), sand: new Buf(), pitch: new Buf(), track: new Buf(), water: new Buf(), rail: new Buf(), plaza: new Buf()
   };
-  const trees = [], lamps = [], lines = [], names = [];
+  const trees = [], lamps = [], lines = [], names = [], blds = [];
 
   /* 녹지·물 */
   const AREA = {
@@ -256,6 +256,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
         }
       });
       triangulate(B.roofs, rings, top, 12, ROOF_PAL[(h >>> 3) % ROOF_PAL.length]);
+      blds.push({ ring: rings[0], top, bottom });
     }
   }
 
@@ -405,5 +406,5 @@ export function buildTile(data, tz, tx, ty, O, M) {
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
   const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]);
-  return { group, lines, names, lamps: lampPts };
+  return { group, lines, names, lamps: lampPts, blds };
 }
