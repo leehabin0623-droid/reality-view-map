@@ -17,3 +17,16 @@
 - 지도 타일: [OpenFreeMap](https://openfreemap.org), 데이터 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 기여자
 - 검색: [Nominatim](https://nominatim.org) (OpenStreetMap)
 - 지도 엔진: [MapLibre GL JS](https://maplibre.org) 5.24.1 (`vendor/`, BSD-3-Clause)
+
+## 2단계: 리얼리티뷰 3D 화면
+
+지도에서 도로나 인도를 고르고 "리얼리티뷰로 보기"를 누르면 열립니다.
+
+- `reality.js`: 3D 화면, 카메라, 시간대(낮/노을/밤), 화질, 미니맵, 주변 차·보행자
+- `rv/mvt.js`: OpenFreeMap 벡터 타일(z14) 해석
+- `rv/tile.js`: 타일 → 건물, 도로, 차선, 인도, 가로수, 가로등, 녹지, 물 3D 변환
+- `rv/nav.js`: 도로 그래프 위 이동과 갈림길 선택
+- `rv/models.js`, `rv/textures.js`: 차·사람·나무 모델과 절차적 질감 (사진 없음)
+- `vendor/three/`: three.js 0.187.0 (MIT)
+
+조작: 화면 드래그로 시점 회전, 휠/두 손가락으로 확대, ←/→ 다음 갈림길 방향, ↑/↓ 속도, 스페이스 멈춤, Esc 닫기. 미니맵을 누르면 그 위치로 이동합니다.

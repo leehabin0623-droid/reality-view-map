@@ -195,7 +195,9 @@
 
   function pick(e) {
     for (const h of window.rvOnClick || []) {
-      if (h(e)) { clearSelection(); return; }
+      const r = h(e);
+      if (r === 'keep') return;
+      if (r) { clearSelection(); return; }
     }
     if (map.getZoom() < PICK_MIN_ZOOM) {
       toast('도로를 고르려면 조금 더 확대해 주세요');
