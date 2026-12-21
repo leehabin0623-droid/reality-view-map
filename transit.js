@@ -153,9 +153,11 @@
 
   const badge = (L) => `<span class="lb" style="--c:${esc(L.color)}" title="${esc(L.name)}">${esc(L.name)}</span>`;
 
+  let currentSi = -1;
   async function showStation(name, lngLat) {
     await loadMetro();
     const si = findStation(name, lngLat);
+    currentSi = si;
     const lines = si >= 0 ? [...(stationLines.get(si) || [])].map((i) => metro.lines[i]) : [];
     const title = si >= 0 ? metro.stations[si][0] : cleanName(name);
     let html = `<div class="kind"><span class="chip sub">지하철역</span></div><h2>${esc(title)}역</h2>`;
@@ -203,7 +205,6 @@
     }));
     s.querySelectorAll('[data-act=network]').forEach((b) => b.addEventListener('click', () => setNetwork(true)));
     s.querySelectorAll('[data-act=network-off]').forEach((b) => b.addEventListener('click', () => setNetwork(false)));
-    s.querySelectorAll('[data-line]').forEach((b) => b.addEventListener('click', () => showLine(Number(b.dataset.line))));
   }
 
   /* 해외 등 미리 만든 데이터에 없는 역: OpenStreetMap에서 바로 조회 */
@@ -238,49 +239,33 @@ out tags;`;
   /* ---------- 전체 노선도 ---------- */
 
   function setNetwork(on) {
-    networkMode = on;
-    const m = map();
-    if (m.getLayer('rv-net-dim')) m.setLayoutProperty('rv-net-dim', 'visibility', on ? 'visible' : 'none');
-    const st = m.getSource('rv-net-stations');
-    if (st) st.setData(on ? stationFeatures() : { type: 'FeatureCollection', features: [] });
     if (!on) { closeSheet(); return; }
     loadMetro().then(() => {
-      /* 지금 보이는 곳과 가장 가까운 도시권으로 맞춤 */
-      const c = m.getCenter();
-      const near = metro.lines.map((L, i) => {
-        const pts = L.v.flat().map(ll);
-        const d = Math.min(...pts.map((p) => distM(p, [c.lng, c.lat])));
-        return { L, i, d, pts };
-      }).filter((x) => x.d < 60000);
-      const list = near.length ? near : metro.lines.map((L, i) => ({ L, i, pts: L.v.flat().map(ll) }));
-      const all = list.flatMap((x) => x.pts).filter((p) => !near.length || distM(p, [c.lng, c.lat]) < 80000);
-      const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-      m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
-        { padding: { top: 70, bottom: window.innerWidth < 700 ? Math.round(window.innerHeight * 0.45) : 40, left: window.innerWidth < 700 ? 20 : 470, right: 30 }, maxZoom: 13, duration: 900 });
-      list.sort((a, b) => String(a.L.name).localeCompare(String(b.L.name), 'ko', { numeric: true }));
-      openSheet(`<div class="kind"><span class="chip sub">전체 노선도</span></div>
-        <h2>노선 ${list.length}개</h2>
-        <p class="muted">노선을 누르면 역 목록이 나와요.</p>
-        <div class="lines">${list.map(({ L, i }) => {
-          const v = L.v.slice().sort((a, b) => b.length - a.length)[0];
-          return `<button type="button" class="lineitem" data-line="${i}">${badge(L)}
-            <span class="muted">${esc(metro.stations[v[0]][0])} ↔ ${esc(metro.stations[v[v.length - 1]][0])}</span></button>`;
-        }).join('')}</div>
-        <div class="actions"><button type="button" data-act="network-off">노선도 끄기</button></div>
-        <p class="src">노선: © OpenStreetMap 기여자</p>`);
+      if (!window.rvNetMap) return;
+      let si = currentSi;
+      const me = window.rvMyPos;
+      let label = '보던 역';
+      if (me) {
+        const n = nearestStation(me, 3000);
+        if (n >= 0) { si = n; label = '내 위치'; }
+      }
+      if (si < 0) {
+        const c = map().getCenter();
+        si = nearestStation([c.lng, c.lat], 5000);
+        label = '지도 중심';
+      }
+      window.rvNetMap.open({ metro, stationLines, si, label, onPick: (i) => {
+        const p = ll(i);
+        map().flyTo({ center: p, zoom: Math.max(map().getZoom(), 15) });
+        showStation(metro.stations[i][0], p);
+      } });
     });
   }
 
-  function showLine(i) {
-    const L = metro.lines[i];
-    const pts = L.v.flat().map(ll);
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    map().fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
-      { padding: { top: 70, bottom: window.innerWidth < 700 ? Math.round(window.innerHeight * 0.45) : 40, left: window.innerWidth < 700 ? 20 : 470, right: 30 }, maxZoom: 14, duration: 800 });
-    openSheet(`<div class="kind"><span class="chip sub">노선</span></div>
-      <h2>${esc(L.name)}</h2>
-      ${L.v.slice().sort((a, b) => b.length - a.length).map((seq) => diagram({ ...L, v: [seq] }, -1).replace(/<section class="diag"/, '<section class="diag"')).join('')}
-      <div class="actions"><button type="button" data-act="network">전체 노선도로</button><button type="button" data-act="network-off">노선도 끄기</button></div>`);
+  function nearestStation(p, maxD) {
+    let best = -1, bd = maxD;
+    metro.stations.forEach((s, i) => { const d = distM([s[1], s[2]], p); if (d < bd) { bd = d; best = i; } });
+    return best;
   }
 
   /* ---------- 버스 정류장 ---------- */
@@ -393,7 +378,7 @@ out tags;`;
   });
 
   const c = $('tclose');
-  if (c) c.addEventListener('click', () => { if (networkMode) setNetwork(false); else closeSheet(); });
+  if (c) c.addEventListener('click', closeSheet);
 
   window.rvTransit = { showStation, setNetwork, loadMetro };
 })();

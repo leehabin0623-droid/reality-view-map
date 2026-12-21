@@ -27,11 +27,13 @@
   window.rvMap = map;
 
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
-  map.addControl(new maplibregl.GeolocateControl({
+  const geo = new maplibregl.GeolocateControl({
     positionOptions: { enableHighAccuracy: true },
     trackUserLocation: false,
     fitBoundsOptions: { maxZoom: 17 }
-  }), 'bottom-right');
+  });
+  geo.on('geolocate', (p) => { window.rvMyPos = [p.coords.longitude, p.coords.latitude]; });
+  map.addControl(geo, 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
   /* ---------- 스타일 손보기: 한글 지명, 3D 건물, 선택 강조 ---------- */
