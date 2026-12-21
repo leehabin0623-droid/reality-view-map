@@ -16,6 +16,12 @@ export const inKorea = ([lng, lat]) => lng >= KOREA[0] && lng <= KOREA[2] && lat
 const A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), B = A * (1 - F), EP2 = (A * A - B * B) / (B * B);
 const D2R = Math.PI / 180;
 
+// 화질별: 얼마나 멀리까지 받을지(m), 얼마나 자세히(화면 오차 px), 메모리 한도
+const QS = {
+  high: { far: 900, err: 16, bytes: 1.0 * 2 ** 30 },
+  mid: { far: 650, err: 24, bytes: 0.6 * 2 ** 30 },
+  low: { far: 450, err: 36, bytes: 0.35 * 2 ** 30 }
+};
 // 시간대별 사진 밝기 (사진에는 이미 햇빛이 찍혀 있어서 조명 없이 색만 조절)
 const TINT = { day: '#ffffff', sunset: '#f0cfb6', night: '#3a4158' };
 
@@ -35,15 +41,33 @@ function ecefToLocal(lng, lat, h) {
   );
 }
 
-export function createRealBuildings({ renderer, camera, origin, O, timeKey = 'day', onBaked }) {
+export function createRealBuildings({ renderer, camera, origin, O, timeKey = 'day', quality = 'high', onBaked }) {
   const base = new URL('../', import.meta.url).href;
   const tiles = new TilesRenderer(URL_LOD4);
   const draco = new DRACOLoader().setDecoderPath(base + 'vendor/three/addons/libs/draco/gltf/');
   const ktx = new KTX2Loader().setTranscoderPath(base + 'vendor/three/addons/libs/basis/').detectSupport(renderer);
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco, ktxLoader: ktx }));
-  tiles.errorTarget = 10;
-  tiles.setCamera(camera);
-  tiles.setResolutionFromRenderer(camera, renderer);
+  tiles.loadSiblings = false;
+  // 타일 고르기 전용 카메라: 화면 카메라와 같지만 멀리 보는 거리만 짧게 (너무 먼 건물까지 받지 않기)
+  const tcam = new THREE.PerspectiveCamera();
+  tiles.setCamera(tcam);
+  let Q = QS[quality] || QS.high;
+  function applyQuality(k) {
+    Q = QS[k] || QS.high;
+    tiles.errorTarget = Q.err;
+    tiles.lruCache.maxBytesSize = Q.bytes;
+    tiles.lruCache.minBytesSize = Q.bytes * 0.75;
+  }
+  applyQuality(quality);
+  function syncCam() {
+    tcam.position.copy(camera.position);
+    tcam.quaternion.copy(camera.quaternion);
+    tcam.fov = camera.fov; tcam.aspect = camera.aspect; tcam.near = camera.near; tcam.far = Q.far;
+    tcam.updateProjectionMatrix();
+    tcam.updateMatrixWorld(true);
+  }
+  syncCam();
+  tiles.setResolutionFromRenderer(tcam, renderer);
 
   const st = { tiles, group: tiles.group, mats: new Set(), baked: 0, near: 0, hRef: 30, bases: [], tint: new THREE.Color(TINT[timeKey] || TINT.day), disposed: false };
   let G = ecefToLocal(origin[0], origin[1], st.hRef);
@@ -165,8 +189,9 @@ export function createRealBuildings({ renderer, camera, origin, O, timeKey = 'da
   return {
     st,
     group: g,
-    update() { if (!st.disposed) tiles.update(); },
-    resize() { tiles.setResolutionFromRenderer(camera, renderer); },
+    update() { if (st.disposed) return; syncCam(); tiles.update(); },
+    resize() { tiles.setResolutionFromRenderer(tcam, renderer); },
+    setQuality(k) { applyQuality(k); },
     setTime(k) {
       st.tint.set(TINT[k] || TINT.day);
       for (const m of st.mats) m.color.copy(st.tint);

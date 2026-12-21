@@ -401,6 +401,7 @@ function setQuality(k) {
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
   }
   R.scene.traverse((o) => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => (m.needsUpdate = true)); } });
+  if (S.real) S.real.setQuality(k);
   resize();
   updateBloom();
   syncButtons();
@@ -562,10 +563,10 @@ function applyReal() {
 async function startReal(sel, sid) {
   if (!inKorea(sel.lngLat)) return;
   try {
-    const mod = await import('./rv/realbld.js?v=1');
+    const mod = await import('./rv/realbld.js?v=2');
     if (sid !== session.id || !S.open) return;
     S.real = mod.createRealBuildings({
-      renderer: R.renderer, camera: R.camera, origin: sel.lngLat, O: S.O, timeKey: S.timeKey,
+      renderer: R.renderer, camera: R.camera, origin: sel.lngLat, O: S.O, timeKey: S.timeKey, quality: S.quality,
       onBaked: (st) => { if (st.near === 1 && sid === session.id) applyReal(); }
     });
     R.scene.add(S.real.group);
