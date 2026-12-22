@@ -23,13 +23,35 @@ function noise(g, w, h, base, amp, n, r, seed) {
   }
 }
 
-export function asphalt() {
-  const [c, g] = canvas(512);
-  noise(g, 512, 512, '#5b5e62', 0.28, 26000, 2.2, 7);
-  const R = rnd(3);
-  for (let i = 0; i < 14; i++) { // 보수 자국
-    g.fillStyle = `rgba(30,32,36,${0.08 + R() * 0.1})`;
-    g.fillRect(R() * 512, R() * 512, 40 + R() * 160, 20 + R() * 90);
+export function asphalt() { // 12m 마다 반복: 잔골재 + 은은한 얼룩 + 가는 균열
+  const S = 1024;
+  const [c, g] = canvas(S);
+  g.fillStyle = '#55595d'; g.fillRect(0, 0, S, S);
+  const R = rnd(7);
+  // 큰 얼룩 (부드럽게, 이어지도록 가장자리 너머까지 복사)
+  const blob = (x, y, r, col) => {
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      grd.addColorStop(0, col); grd.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grd; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  };
+  for (let i = 0; i < 26; i++) blob(R() * S, R() * S, 60 + R() * 180, R() < 0.5 ? 'rgba(25,27,30,0.10)' : 'rgba(255,255,255,0.05)');
+  for (let i = 0; i < 6; i++) blob(R() * S, R() * S, 20 + R() * 40, 'rgba(10,10,12,0.16)'); // 기름 자국
+  // 잔골재
+  const img = g.getImageData(0, 0, S, S), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (R() - 0.5) * 38 + (R() < 0.04 ? 40 : 0) - (R() < 0.05 ? 30 : 0);
+    d[i] = Math.max(0, Math.min(255, d[i] + n)); d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n)); d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n * 1.05));
+  }
+  g.putImageData(img, 0, 0);
+  // 가는 균열
+  g.strokeStyle = 'rgba(20,20,22,0.45)'; g.lineWidth = 1.4;
+  for (let i = 0; i < 9; i++) {
+    let x = R() * S, y = R() * S, a = R() * Math.PI * 2;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 14; k++) { a += (R() - 0.5) * 1.1; x += Math.cos(a) * 9; y += Math.sin(a) * 9; g.lineTo(x, y); }
+    g.stroke();
   }
   return tex(c);
 }
@@ -124,11 +146,11 @@ export function shopfront(night = false) {
   for (let i = 0; i < 8; i++) {
     const x = i * 64;
     const col = SIGN[(R() * SIGN.length) | 0];
-    // 간판
+    // 간판 자리 (글자는 실제 가게 이름 간판이 따로 붙어요)
     g.fillStyle = col; g.fillRect(x + 2, 6, 60, 30);
-    g.fillStyle = night ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.9)';
-    const n = 2 + ((R() * 3) | 0);
-    for (let k = 0; k < n; k++) g.fillRect(x + 10 + k * (44 / n), 14, 44 / n - 4, 14); // 글자 덩어리
+    g.fillStyle = 'rgba(40,44,50,.55)'; g.fillRect(x + 2, 6, 60, 30);
+    g.fillStyle = night ? 'rgba(255,255,255,.35)' : 'rgba(255,255,255,.18)';
+    g.fillRect(x + 8, 18, 48, 6);
     // 진열창
     const lit = night ? (R() < 0.8 ? 1 : 0.15) : 0;
     const grd = g.createLinearGradient(0, 40, 0, 128);
@@ -143,5 +165,58 @@ export function shopfront(night = false) {
   if (night) { // 간판은 밤에 빛남
     for (let i = 0; i < 8; i++) { g.globalCompositeOperation = 'source-over'; }
   }
+  return tex(c);
+}
+
+/* 잎 뭉치 (투명 바탕, 잎 카드용) */
+export function leaves() {
+  const [c, g] = canvas(256);
+  const R = rnd(909);
+  g.clearRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    // 가운데가 촘촘하고 가장자리가 성긴 둥근 뭉치
+    const a = R() * Math.PI * 2, r = Math.pow(R(), 0.7) * 112;
+    const x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r * 0.92;
+    const s = 5 + R() * 7;
+    const hue = 78 + R() * 40, sat = 32 + R() * 28, lit = 20 + R() * 24 + (y < 110 ? 8 : 0);
+    g.save(); g.translate(x, y); g.rotate(R() * Math.PI * 2);
+    g.fillStyle = `hsl(${hue},${sat}%,${lit}%)`;
+    g.beginPath(); g.ellipse(0, 0, s, s * 0.48, 0, 0, Math.PI * 2); g.fill();
+    if (R() < 0.35) { g.fillStyle = `hsla(${hue + 10},${sat + 10}%,${lit + 18}%,0.7)`; g.beginPath(); g.ellipse(-s * 0.2, -s * 0.1, s * 0.5, s * 0.2, 0, 0, Math.PI * 2); g.fill(); }
+    g.restore();
+  }
+  const t = tex(c, true, false);
+  t.premultiplyAlpha = false;
+  return t;
+}
+
+/* 가로수 보호 덮개 (주철 격자) */
+export function pit() {
+  const [c, g] = canvas(128);
+  g.fillStyle = '#3a3532'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#25221f'; g.lineWidth = 3;
+  for (let r = 14; r < 64; r += 9) { g.beginPath(); g.arc(64, 64, r, 0, Math.PI * 2); g.stroke(); }
+  for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; g.beginPath(); g.moveTo(64 + Math.cos(a) * 12, 64 + Math.sin(a) * 12); g.lineTo(64 + Math.cos(a) * 90, 64 + Math.sin(a) * 90); g.stroke(); }
+  g.fillStyle = '#2a1f17'; g.beginPath(); g.arc(64, 64, 11, 0, Math.PI * 2); g.fill(); // 흙
+  g.strokeStyle = '#8d8a84'; g.lineWidth = 6; g.strokeRect(3, 3, 122, 122); // 화강석 테두리
+  return tex(c, true, false);
+}
+
+/* 점자블록 (노란 점) */
+export function tactile() {
+  const [c, g] = canvas(64);
+  g.fillStyle = '#e8b724'; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#f5cd45';
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { g.beginPath(); g.arc(8 + x * 16, 8 + y * 16, 4.5, 0, Math.PI * 2); g.fill(); }
+  g.strokeStyle = 'rgba(120,90,10,.35)'; g.lineWidth = 1; g.strokeRect(0.5, 0.5, 63, 63);
+  return tex(c);
+}
+
+/* 연석 (화강석) */
+export function granite() {
+  const [c, g] = canvas(256, 64);
+  noise(g, 256, 64, '#b9b7b1', 0.22, 4000, 1.6, 55);
+  g.fillStyle = 'rgba(0,0,0,.25)';
+  g.fillRect(0, 0, 3, 64); // 1m 마다 이음매
   return tex(c);
 }

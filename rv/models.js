@@ -1,5 +1,6 @@
 // 차, 사람, 가로수, 가로등 모델 (특정 차종을 따라 하지 않은 일반 전기 세단)
 import * as THREE from 'three';
+import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
 
 function profile(pts, depth, bevel = 0.06) {
   const s = new THREE.Shape();
@@ -77,20 +78,116 @@ export function makePerson(color = '#2f7bff', ring = true) {
   return g;
 }
 
+/* 잎 카드로 만든 가로수: 잎 뭉치 그림을 붙인 판 여러 장을 둥글게 모아 부피감 있게 */
+function rnd(seed) { let x = seed >>> 0 || 1; return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function crownCards(R, n, cy, rx, ry, size) {
+  const pos = [], nor = [], uv = [], idx = [];
+  const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion();
+  for (let k = 0; k < n; k++) {
+    // 타원체 안 임의 위치 (바깥쪽에 더 많이)
+    const u = R() * 2 - 1, th = R() * Math.PI * 2, r = Math.sqrt(1 - u * u), d = 0.45 + Math.sqrt(R()) * 0.55;
+    const c = new THREE.Vector3(Math.cos(th) * r * rx * d, u * ry * d + cy, Math.sin(th) * r * rx * d);
+    // 판 방향: 바깥을 보되 조금씩 흔들기
+    const out = new THREE.Vector3(c.x / rx, (c.y - cy) / ry, c.z / rx).normalize();
+    const nrm = out.clone().add(new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(1.2)).normalize();
+    q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+    const spin = new THREE.Quaternion().setFromAxisAngle(nrm, R() * Math.PI * 2);
+    q.premultiply(spin);
+    const s = size * (0.75 + R() * 0.5);
+    a.set(s / 2, 0, 0).applyQuaternion(q); b.set(0, s / 2, 0).applyQuaternion(q);
+    const base = pos.length / 3;
+    for (const [i, j, uu, vv] of [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]]) {
+      v.copy(c).addScaledVector(a, i).addScaledVector(b, j);
+      pos.push(v.x, v.y, v.z);
+      // 빛은 수관 전체가 둥근 덩어리처럼 받도록 (판 방향 대신 중심에서 바깥쪽)
+      const nn = new THREE.Vector3(v.x / rx, (v.y - cy) / ry + 0.25, v.z / rx).normalize();
+      nor.push(nn.x, nn.y, nn.z);
+      uv.push(uu, vv);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+function trunkGeo(R, h, r0, cy) {
+  const parts = [];
+  const main = new THREE.CylinderGeometry(r0 * 0.6, r0, h, 6, 1, true); main.translate(0, h / 2, 0); parts.push(main);
+  for (let k = 0; k < 3; k++) { // 수관 안으로 뻗는 굵은 가지
+    const len = 1.6 + R() * 1.2;
+    const br = new THREE.CylinderGeometry(r0 * 0.25, r0 * 0.45, len, 4, 1, true);
+    br.translate(0, len / 2, 0);
+    br.rotateZ(0.5 + R() * 0.35); br.rotateY((k / 3) * Math.PI * 2 + R() * 0.8);
+    br.translate(0, h * (0.82 + R() * 0.12), 0);
+    parts.push(br);
+  }
+  return mergeGeometries(parts);
+}
 export function treeGeoms() {
   if (shared.tree) return shared.tree;
-  const trunk = new THREE.CylinderGeometry(0.11, 0.16, 3.4, 5); trunk.translate(0, 1.7, 0);
-  const crown = new THREE.IcosahedronGeometry(1.5, 1);
-  const pos = crown.attributes.position;
-  for (let i = 0; i < pos.count; i++) { // 잎 덩어리를 조금 울퉁불퉁하게
-    const v = new THREE.Vector3().fromBufferAttribute(pos, i);
-    const k = 1 + 0.18 * Math.sin(v.x * 3.1 + v.y * 1.7) * Math.cos(v.z * 2.3);
-    pos.setXYZ(i, v.x * k, v.y * k * 1.15, v.z * k);
-  }
-  crown.computeVertexNormals();
-  crown.translate(0, 4.6, 0);
-  shared.tree = { trunk, crown };
+  const R = rnd(4242);
+  // 0: 가로수(조금 높고 갸름), 1: 공원 나무(둥글고 넓게)
+  shared.tree = [
+    { trunk: trunkGeo(R, 3.6, 0.17, 5), crown: crownCards(R, 32, 5.6, 2.3, 2.1, 2.0) },
+    { trunk: trunkGeo(R, 3.0, 0.2, 5), crown: crownCards(R, 34, 5.0, 2.9, 2.2, 2.3) },
+  ];
   return shared.tree;
+}
+
+/* 신호등: 기둥 + 길 위로 뻗은 팔 + 가로형 신호등 (빨강·노랑·화살표·초록) */
+export function signalGeoms() {
+  if (shared.sig) return shared.sig;
+  const pole = new THREE.CylinderGeometry(0.11, 0.13, 6.8, 8); pole.translate(0, 3.4, 0);
+  const arm = new THREE.BoxGeometry(1, 0.14, 0.14); arm.translate(0.5, 6.35, 0);
+  const head = new THREE.BoxGeometry(1.5, 0.44, 0.32); head.translate(0, 6.05, 0);
+  const lamp = new THREE.CircleGeometry(0.135, 18); // 앞(+z)을 바라봄
+  shared.sig = { pole, arm, head, lamp, lampX: [-0.54, -0.18, 0.18, 0.54], lampY: 6.05, lampZ: 0.165 };
+  return shared.sig;
+}
+/* 보행 신호등: 낮은 기둥 + 세로 상자 (위 빨강, 아래 초록) */
+export function pedGeoms() {
+  if (shared.ped) return shared.ped;
+  const pole = new THREE.CylinderGeometry(0.06, 0.07, 3.1, 8); pole.translate(0, 1.55, 0);
+  const box = new THREE.BoxGeometry(0.38, 0.78, 0.22); box.translate(0, 2.75, 0);
+  const lamp = new THREE.PlaneGeometry(0.27, 0.27);
+  shared.ped = { pole, box, lamp, redY: 2.94, greenY: 2.56, lampZ: 0.112 };
+  return shared.ped;
+}
+/* 주차된 차 (많이 그려야 해서 면 수를 줄인 모양) */
+export function parkedCarGeoms() {
+  if (shared.parked) return shared.parked;
+  const lowProfile = (pts, depth) => {
+    const sh = new THREE.Shape();
+    sh.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+    sh.closePath();
+    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 1 });
+    g.translate(0, 0, -depth / 2);
+    return g;
+  };
+  const body = lowProfile(BODY, 1.74), glass = lowProfile(GLASS, 1.54);
+  const wheels = [];
+  for (const [x, z] of [[1.42, 0.8], [1.42, -0.8], [-1.45, 0.8], [-1.45, -0.8]]) {
+    const t = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 8); t.rotateX(Math.PI / 2); t.translate(x, 0.35, z); wheels.push(t);
+  }
+  shared.parked = { body, glass, wheels: mergeGeometries(wheels) };
+  return shared.parked;
+}
+
+/* 골목 전봇대: 콘크리트 기둥 + 위쪽 가로대 + 골목 쪽으로 뻗은 가로등 */
+export function utilGeoms() {
+  if (shared.util) return shared.util;
+  const pole = new THREE.CylinderGeometry(0.15, 0.2, 10, 8); pole.translate(0, 5, 0);
+  const cross = new THREE.BoxGeometry(1.9, 0.12, 0.12); cross.translate(0, 9.2, 0);
+  cross.rotateY(Math.PI / 2);
+  const arm = new THREE.BoxGeometry(0.06, 0.06, 1.1); arm.translate(0, 6.3, -0.55);
+  const head = new THREE.BoxGeometry(0.24, 0.1, 0.42); head.translate(0, 6.25, -1.1);
+  shared.util = { pole, rig: mergeGeometries([cross, arm]), head };
+  return shared.util;
 }
 
 export function lampGeoms() {

@@ -5,12 +5,14 @@ import { EffectComposer } from './vendor/three/addons/postprocessing/EffectCompo
 import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/three/addons/postprocessing/OutputPass.js';
-import { decodeTile } from './rv/mvt.js';
-import { buildTile } from './rv/tile.js';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js';
-import * as TX from './rv/textures.js';
-import { makeCar, makePerson } from './rv/models.js';
-import { buildLandmarks } from './rv/landmarks.js';
+import { decodeTile } from './rv/mvt.js?v=12';
+import { buildTile } from './rv/tile.js?v=12';
+import { Y_ROAD } from './rv/streets.js?v=12';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=12';
+import * as TX from './rv/textures.js?v=12';
+import { makeCar, makePerson } from './rv/models.js?v=12';
+import { buildLandmarks } from './rv/landmarks.js?v=12';
+import { SignBoard } from './rv/signs.js?v=12';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -31,7 +33,7 @@ const isLeftHand = ([lng, lat]) => LEFT_HAND.some(([a, b, c, d]) => lng >= a && 
 const TIMES = {
   day: { label: '낮', elev: 55, az: 160, turb: 5, ray: 1.3, mie: 0.004, g: 0.8, exp: 0.85, sun: 7, sunColor: '#fff1dd', hemi: 0.6, env: 0.12, fog: '#c7d3de', night: 0 },
   sunset: { label: '노을', elev: 6, az: 250, turb: 8, ray: 2.8, mie: 0.012, g: 0.92, exp: 0.62, sun: 4, sunColor: '#ffb27a', hemi: 0.45, env: 0.1, fog: '#d7a98d', night: 0.35 },
-  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.9, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.4, env: 0.3, fog: '#0b1224', night: 1 }
+  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.95, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.75, env: 0.3, fog: '#0b1224', night: 1 }
 };
 const TIME_ORDER = ['day', 'sunset', 'night'];
 function defaultTime() { const h = new Date().getHours(); return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'sunset' : 'night'; }
@@ -49,6 +51,8 @@ const MIN_DIST = 3, MAX_DIST = 900;
 // 한국 안이면 브이월드 실사 건물(사진 입힌 진짜 건물 모양)을 써요
 const KOREA_BOX = [124.5, 33.0, 131.95, 38.75];
 const inKorea = ([lng, lat]) => lng >= KOREA_BOX[0] && lng <= KOREA_BOX[2] && lat >= KOREA_BOX[1] && lat <= KOREA_BOX[3];
+// 한국·일본 골목은 인도 턱 없이 평평한 길로 그려요
+const inJapan = ([lng, lat]) => lng >= 129.3 && lng <= 146 && lat >= 30.9 && lat <= 45.6;
 
 /* ---------- 상태 ---------- */
 let R = null; // 렌더러 등 한 번만 만드는 것들
@@ -57,9 +61,11 @@ const S = {
   cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, hold: false, vis: [0, 0],
   traffic: [], peds: [], timeKey: defaultTime(), quality: matchMedia('(pointer:coarse)').matches ? 'mid' : 'high',
   nameT: 0, roadName: '', miniT: 0, lampT: 0, loadT: 0, raf: 0, last: 0, shadowExt: 130,
-  real: null, realOn: true
+  real: null, realOn: false
 };
-try { S.realOn = localStorage.getItem('rv-real') !== 'off'; } catch (e) { /* 무시 */ }
+// 사진 입힌 브이월드 건물은 기본으로 끄고, 주소에 ?real=1 이 있을 때만 비교용으로 켜요
+const REAL_TEST = new URLSearchParams(location.search).get('real') === '1';
+S.realOn = REAL_TEST;
 
 /* ---------- 좌표 ---------- */
 function mercY(lat) { const r = (lat * Math.PI) / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2; }
@@ -117,7 +123,6 @@ function buildUI() {
   $('rvx-north').onclick = () => flyTo({ yaw: 0 });
   $('rvx-real').onclick = () => {
     S.realOn = !S.realOn;
-    try { localStorage.setItem('rv-real', S.realOn ? 'on' : 'off'); } catch (e) { /* 무시 */ }
     applyReal();
     toast(S.realOn ? '실제 건물 외관을 보여 줘요 (브이월드)' : '직접 그린 건물로 바꿨어요');
   };
@@ -303,6 +308,7 @@ function initRenderer() {
 
   const sky = new Sky();
   sky.scale.setScalar(3000);
+  sky.renderOrder = -20; // 하늘을 맨 먼저 (바닥은 깊이를 쓰지 않으니까)
   scene.add(sky);
   const envScene = new THREE.Scene();
   const envSky = new Sky(); envSky.scale.setScalar(1000); envScene.add(envSky);
@@ -330,15 +336,19 @@ function initRenderer() {
 
   // 바닥
   const groundTex = TX.ground(); groundTex.repeat.set(4000, 4000);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 }));
-  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, depthWrite: false }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.renderOrder = -10;
   scene.add(ground);
 
   // 밤 가로등 불빛 (가까운 가로등에만)
   const lampLights = [];
-  for (let i = 0; i < 6; i++) { const l = new THREE.PointLight('#ffc98a', 0, 34, 1.6); scene.add(l); lampLights.push(l); }
+  for (let i = 0; i < 6; i++) { const l = new THREE.PointLight('#ffc98a', 0, 40, 1.5); scene.add(l); lampLights.push(l); }
 
   const po = (f) => ({ polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f });
+  // 바닥 높이(0)에 붙는 것들: 깊이를 쓰지 않고 정해진 순서대로 겹쳐 그려요. 차도는 15cm 낮게, 깊이를 써서 그 위에 그려요
+  const gnd = { depthWrite: false };
+  const asphaltTex = TX.asphalt();
+  const lampMat = (hex) => new THREE.MeshBasicMaterial({ color: hex });
   const M = {
     facade: [0, 1, 2].map((i) => new THREE.MeshStandardMaterial({
       map: TX.facade(i), emissiveMap: TX.facade(i, true), emissive: '#ffffff', emissiveIntensity: 0, vertexColors: true,
@@ -349,31 +359,50 @@ function initRenderer() {
     mech: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2 }),
     pad: new THREE.MeshStandardMaterial({ color: '#3d4a46', roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     beacon: new THREE.MeshStandardMaterial({ color: '#7a0000', emissive: '#ff2020', emissiveIntensity: 0.6 }),
-    asphalt: new THREE.MeshStandardMaterial({ map: TX.asphalt(), roughness: 0.86, ...po(-3) }),
-    sidewalk: new THREE.MeshStandardMaterial({ map: TX.pavers(), roughness: 0.9, ...po(-2) }),
-    path: new THREE.MeshStandardMaterial({ map: TX.pavers(), color: '#efe6dc', roughness: 0.9, ...po(-2) }),
-    plaza: new THREE.MeshStandardMaterial({ color: '#b16e5f', roughness: 0.9, ...po(-2) }),
+    asphalt: new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.86, ...po(-1) }),
+    flush: new THREE.MeshStandardMaterial({ map: asphaltTex, color: '#d4d4d4', roughness: 0.88, ...gnd }),
+    sidewalk: new THREE.MeshStandardMaterial({ map: TX.pavers(), roughness: 0.9, ...gnd }),
+    curbTop: new THREE.MeshStandardMaterial({ map: TX.granite(), roughness: 0.8, ...gnd }),
+    curb: new THREE.MeshStandardMaterial({ map: TX.granite(), roughness: 0.8, side: THREE.DoubleSide }),
+    tactile: new THREE.MeshStandardMaterial({ map: TX.tactile(), roughness: 0.7, ...gnd }),
+    pit: new THREE.MeshStandardMaterial({ map: TX.pit(), roughness: 0.6, metalness: 0.3, ...gnd }),
+    path: new THREE.MeshStandardMaterial({ map: TX.pavers(), color: '#efe6dc', roughness: 0.9, ...gnd }),
+    plaza: new THREE.MeshStandardMaterial({ color: '#b16e5f', roughness: 0.9, ...gnd }),
     white: new THREE.MeshStandardMaterial({ color: '#f4f4f2', roughness: 0.55, ...po(-5) }),
+    whiteFlush: new THREE.MeshStandardMaterial({ color: '#f0f0ee', roughness: 0.55, ...gnd }),
     yellow: new THREE.MeshStandardMaterial({ color: '#f1b92c', roughness: 0.55, ...po(-5) }),
-    grass: new THREE.MeshStandardMaterial({ map: TX.grass(), roughness: 0.95, ...po(-1) }),
-    wood: new THREE.MeshStandardMaterial({ map: TX.grass('#3e6a2a', 5), roughness: 0.95, ...po(-1) }),
-    pitch: new THREE.MeshStandardMaterial({ map: TX.grass('#4b9a42', 9), roughness: 0.9, ...po(-1) }),
-    sand: new THREE.MeshStandardMaterial({ color: '#d8c79c', roughness: 0.95, ...po(-1) }),
-    track: new THREE.MeshStandardMaterial({ color: '#b4553f', roughness: 0.9, ...po(-1) }),
-    water: new THREE.MeshStandardMaterial({ color: '#1d4a66', roughness: 0.12, metalness: 0.05, ...po(-1) }),
-    rail: new THREE.MeshStandardMaterial({ color: '#6c665f', roughness: 0.95, ...po(-1) }),
-    trunk: new THREE.MeshStandardMaterial({ color: '#5a4434', roughness: 0.9 }),
-    leaf: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }),
+    blue: new THREE.MeshStandardMaterial({ color: '#2a63c9', roughness: 0.55, ...po(-5) }),
+    grass: new THREE.MeshStandardMaterial({ map: TX.grass(), roughness: 0.95, ...gnd }),
+    wood: new THREE.MeshStandardMaterial({ map: TX.grass('#3e6a2a', 5), roughness: 0.95, ...gnd }),
+    pitch: new THREE.MeshStandardMaterial({ map: TX.grass('#4b9a42', 9), roughness: 0.9, ...gnd }),
+    sand: new THREE.MeshStandardMaterial({ color: '#d8c79c', roughness: 0.95, ...gnd }),
+    track: new THREE.MeshStandardMaterial({ color: '#b4553f', roughness: 0.9, ...gnd }),
+    water: new THREE.MeshStandardMaterial({ color: '#1d4a66', roughness: 0.12, metalness: 0.05, ...gnd }),
+    rail: new THREE.MeshStandardMaterial({ color: '#6c665f', roughness: 0.95, ...gnd }),
+    trunk: new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 0.9 }),
+    leaf: new THREE.MeshStandardMaterial({ map: TX.leaves(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82 }),
     metal: new THREE.MeshStandardMaterial({ color: '#50555b', roughness: 0.45, metalness: 0.6 }),
-    lamp: new THREE.MeshStandardMaterial({ color: '#dfe3e6', emissive: '#ffd59a', emissiveIntensity: 0 })
+    concrete: new THREE.MeshStandardMaterial({ color: '#9a9893', roughness: 0.85 }),
+    lamp: new THREE.MeshStandardMaterial({ color: '#dfe3e6', emissive: '#ffd59a', emissiveIntensity: 0 }),
+    // 신호등: 0번·1번 방향이 번갈아 켜져요
+    sigPole: new THREE.MeshStandardMaterial({ color: '#7b8188', roughness: 0.5, metalness: 0.5 }),
+    sigBody: new THREE.MeshStandardMaterial({ color: '#1e2226', roughness: 0.55, metalness: 0.2 }),
+    sigOff: lampMat('#1a1d1f'),
+    sigLamp: { r: [lampMat('#300'), lampMat('#300')], y: [lampMat('#320'), lampMat('#320')], g: [lampMat('#031'), lampMat('#031')] },
+    pedLamp: { r: [lampMat('#300'), lampMat('#300')], g: [lampMat('#031'), lampMat('#031')] },
+    carPaint: new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }),
+    carGlass: new THREE.MeshPhysicalMaterial({ color: '#0b0f14', metalness: 0.6, roughness: 0.08, clearcoat: 1 }),
+    carTire: new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.9 }),
   };
-  for (const k of ['asphalt']) M[k].map.repeat.set(1, 1);
 
   const cursor = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
   cursor.rotation.x = -Math.PI / 2; cursor.renderOrder = 5; cursor.visible = false; cursor.userData.pulse = 0;
   scene.add(cursor);
 
-  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, composer: null, bloom: null, envRT: null };
+  // 가게 간판 (카메라 근처 실제 가게 이름)
+  const signs = new SignBoard();
+  scene.add(signs.mesh);
+  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, composer: null, bloom: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
   R.bldMats = new Set([...M.facade, M.roof, M.shop, M.mech, M.pad, M.beacon]);
 }
@@ -444,13 +473,14 @@ function setTime(k) {
   sun.color.set(T.sunColor); sun.intensity = T.sun;
   hemi.intensity = T.hemi;
   hemi.color.set(k === 'night' ? '#4a5a8a' : k === 'sunset' ? '#f2c7a6' : '#dfe9f5');
-  hemi.groundColor.set(k === 'night' ? '#1a1a22' : '#6b6153');
+  hemi.groundColor.set(k === 'night' ? '#2b2a30' : '#6b6153');
   M.facade.forEach((m) => (m.emissiveIntensity = night >= 1 ? 0.8 : night * 0.3));
   M.lamp.emissiveIntensity = night >= 1 ? 4 : 0;
-  M.shop.emissiveIntensity = night >= 1 ? 1.3 : night * 0.6;
-  M.beacon.emissiveIntensity = night >= 1 ? 5 : 1;
+  M.shop.emissiveIntensity = night >= 1 ? 0.85 : night * 0.5;
+  M.beacon.emissiveIntensity = night >= 1 ? 5 : 0.3;
+  R.signs.mat.emissiveIntensity = signGlow();
   for (const l of S.lms || []) if (l.group.userData.glow) l.group.userData.glow.emissiveIntensity = night >= 1 ? 1.2 : 0;
-  for (const l of R.lampLights) l.intensity = night >= 1 ? 35 : 0;
+  for (const l of R.lampLights) l.intensity = night >= 1 ? 45 : 0;
   // 반사용 환경
   if (R.envRT) R.envRT.dispose();
   if (k === 'night') {
@@ -463,6 +493,8 @@ function setTime(k) {
   updateBloom();
   syncButtons();
 }
+
+function signGlow() { return S.timeKey === 'night' ? 1.05 : S.timeKey === 'sunset' ? 0.45 : 0.16; }
 
 function syncButtons() {
   $('rvx-time').textContent = TIMES[S.timeKey].label;
@@ -529,7 +561,8 @@ function loadTile(t) {
       const data = decodeTile(buf, WANT);
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
-      entry.group = res.group; entry.lamps = res.lamps;
+      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs;
+      S.signT = 0; S.signForce = true;
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
       if (realShown()) setBldVis(res.group, false);
@@ -581,6 +614,7 @@ async function startReal(sel, sid) {
 function disposeGroup(g) {
   g.traverse((o) => {
     if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); return; }
+    if (o.userData.own) { o.material.map.dispose(); o.material.dispose(); }
     if (o.isInstancedMesh) o.dispose();
     else if (o.isMesh) o.geometry.dispose();
   });
@@ -595,6 +629,7 @@ function unloadFar(p) {
       if (e.group) { R.scene.remove(e.group); disposeGroup(e.group); }
       S.graph.removeTile(key);
       S.tiles.delete(key);
+      S.signForce = true;
     }
   }
 }
@@ -684,7 +719,7 @@ function updateNPC(list, dt, kind) {
     const q = n.m.position();
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 420 || !S.graph.tiles.size) { R.scene.remove(n.pivot); list.splice(i, 1); continue; }
     const h = n.m.heading();
-    n.pivot.position.set(q[0], 0, q[1]);
+    n.pivot.position.set(q[0], kind === 'car' && !n.m.L.flush ? Y_ROAD : 0, q[1]);
     n.pivot.rotation.y = Math.PI / 2 - h;
     if (kind === 'walk') { n.phase += dt * 7; swing(n.model, n.phase); }
   }
@@ -708,6 +743,8 @@ async function open(sel) {
   session.id++;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
   S.O = makeOrigin(sel.lngLat);
+  S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
+  S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
   S.lms = buildLandmarks(toLocal, R.M);
   S.O.landmarks = S.lms.map((l) => ({ x: l.x, z: l.z, r: l.r }));
@@ -718,7 +755,8 @@ async function open(sel) {
     R.scene.add(sp); S.lmLabels.push(sp);
   }
   S.leftHand = isLeftHand(sel.lngLat);
-  S.cam = { x: 0, z: 0, yaw: 0, pitch: VIEWS.street.pitch, dist: VIEWS.street.dist };
+  // 처음엔 하늘 높이에서 내려다보다가, 주변이 다 만들어지면 거리 높이로 내려앉아요
+  S.cam = { x: 0, z: 0, yaw: 0, pitch: 1.2, dist: 520 };
   S.vel = [0, 0]; S.anim = null; S.hold = false; S.vis = [0, 0];
   S.roadName = sel.name || '';
   S.graph = new Graph(); S.tiles = new Map();
@@ -732,7 +770,7 @@ async function open(sel) {
   setTime(S.timeKey);
   attachMini(sel.lngLat);
   applyCamera();
-  startReal(sel, session.id);
+  if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
   S.raf = requestAnimationFrame(loop);
@@ -745,17 +783,18 @@ async function open(sel) {
   if (!S.graph.tiles.size) { $('rvx-load-t').textContent = '이 근처 지도를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.'; return; }
   // 고른 길 방향을 바라보며 시작
   const seg = S.graph.nearestSegment([0, 0], 40, (L) => !L.tunnel && (L.cls === sel.cls || !sel.cls)) || S.graph.nearestSegment([0, 0], 80, (L) => !L.tunnel);
+  let land = VIEWS.street.dist;
   if (seg) {
     const a = seg.L.pts[seg.i], b = seg.L.pts[seg.i + 1];
     const dir = seg.L.oneway === -1 ? -1 : 1;
     S.cam.yaw = bearingOf((b[0] - a[0]) * dir, (b[1] - a[1]) * dir);
     S.cam.x = a[0] + (b[0] - a[0]) * seg.t; S.cam.z = a[1] + (b[1] - a[1]) * seg.t;
-    if (sel.walk === false && seg.L.car) { // 차도라면 인도 쪽이 아닌 도로 가운데에서 시작
-      S.cam.dist = Math.max(VIEWS.street.dist, seg.L.hw * 1.2);
-    }
+    if (sel.walk === false && seg.L.car) land = Math.max(VIEWS.street.dist, seg.L.hw * 1.2); // 차도라면 도로 가운데에서
   }
   $('rvx-load').hidden = true;
   streamAround([S.cam.x, S.cam.z]);
+  const yaw = S.cam.yaw; S.cam.yaw = yaw - 0.7; // 살짝 돌면서 내려앉기
+  flyTo({ dist: land, pitch: VIEWS.street.pitch, yaw }, 2.8);
 }
 
 function close() {
@@ -770,6 +809,7 @@ function close() {
   for (const sp of S.lmLabels || []) { R.scene.remove(sp); sp.material.map.dispose(); sp.material.dispose(); }
   S.lms = []; S.lmLabels = [];
   if (S.real) { S.real.dispose(); S.real = null; }
+  R.signs.clear();
   $('rvx-real').hidden = true; $('rvx-attr').hidden = true;
   detachMini();
   $('rvx').hidden = true;
@@ -930,7 +970,7 @@ function step(dt) {
     all.sort((a, b) => a[0] - b[0]);
     R.lampLights.forEach((L, i) => {
       const l = all[i];
-      if (l) { L.position.set(l[1][0], 7.4, l[1][1]); L.visible = true; } else L.visible = false;
+      if (l) { L.position.set(l[1][0], 6.8, l[1][1]); L.visible = true; } else L.visible = false;
     });
   }
   // 그림자 상자와 안개를 보는 높이에 맞추기
@@ -951,12 +991,54 @@ function step(dt) {
   const sd = R.sunDir || new THREE.Vector3(0, 1, 0);
   R.sun.target.position.set(c.x, 0, c.z);
   R.sun.position.set(c.x + sd.x * 500, Math.max(60, sd.y * 500), c.z + sd.z * 500);
+  updateSignals(performance.now() / 1000);
+  S.signT -= dt;
+  if (!(S.signT > 0)) {
+    S.signT = 0.5;
+    R.signs.update([...S.tiles.values()].filter((e) => e.signs).map((e) => e.signs), c.x, c.z, S.signForce);
+    S.signForce = false;
+  }
+  S.chunkT -= dt;
+  if (!(S.chunkT > 0)) { S.chunkT = 0.3; updateChunks(); }
   R.sky.position.copy(R.camera.position);
   R.stars.position.copy(R.camera.position);
   if (S.real && S.realOn) {
     S.real.update();
     const shown = realShown();
     if (shown !== S.realShown) { S.realShown = shown; applyReal(); }
+  }
+}
+
+/* ---------- 나무·주차 차량 칸: 멀면 빼고, 가까울 때만 그림자 ---------- */
+function updateChunks() {
+  const c = S.cam, far = { tree: Math.max(650, c.dist * 3.5), car: Math.max(320, c.dist * 2) };
+  const shadow = S.shadowExt + 120;
+  for (const e of S.tiles.values()) for (const k of e.chunks || []) {
+    const d = Math.max(0, Math.hypot(k.x - c.x, k.z - c.z) - k.r);
+    k.mesh.visible = d < far[k.kind];
+    k.mesh.castShadow = k.cast && d < shadow;
+  }
+}
+
+/* ---------- 신호등 (50초 주기, 0번·1번 방향 번갈아) ---------- */
+const SIG_ON = { r: [2.4, 0.18, 0.12], y: [2.2, 1.25, 0.08], g: [0.1, 2.0, 1.15] };
+const SIG_OFF = { r: [0.16, 0.03, 0.03], y: [0.15, 0.1, 0.02], g: [0.02, 0.13, 0.09] };
+function updateSignals(t) {
+  const M = R.M;
+  const c = t % 50;
+  const st = [c < 22 ? 'g' : c < 25 ? 'y' : 'r', c < 25 ? 'r' : c < 47 ? 'g' : 'y'];
+  const k = TIMES[S.timeKey].night >= 1 ? 1.6 : 1;
+  for (const a of [0, 1]) {
+    for (const col of ['r', 'y', 'g']) {
+      const v = st[a] === col ? SIG_ON[col] : SIG_OFF[col], s = st[a] === col ? k : 1;
+      M.sigLamp[col][a].color.setRGB(v[0] * s, v[1] * s, v[2] * s);
+    }
+    // 보행 신호: 이 방향 차가 빨간불일 때 초록 (끝나기 5초 전부터 깜빡)
+    const left = a === 0 ? 50 - c : 25 - c;
+    const walk = st[a] === 'r' && left > 0.8 && (left > 5 || (t * 2) % 2 < 1.2);
+    const g = walk ? SIG_ON.g : SIG_OFF.g, r = walk ? SIG_OFF.r : SIG_ON.r, s1 = walk ? k : 1, s2 = walk ? 1 : k;
+    M.pedLamp.g[a].color.setRGB(g[0] * s1, g[1] * s1, g[2] * s1);
+    M.pedLamp.r[a].color.setRGB(r[0] * s2, r[1] * s2, r[2] * s2);
   }
 }
 

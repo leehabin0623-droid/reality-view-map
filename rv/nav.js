@@ -131,7 +131,11 @@ export class Mover {
   }
   laneOffset() {
     const L = this.L;
-    if (this.mode === 'walk') return L.walk ? 0 : L.hw + (L.cls === 'minor' ? 1.1 : 1.7);
+    if (this.mode === 'walk') {
+      if (L.walk) return 0;
+      const o = L.hw + (L.sw ? Math.min(2.2, L.sw * 0.5) : 1.1);
+      return L.outer ? o * L.outer * this.dir : o; // 중앙분리 도로는 바깥 인도로만
+    }
     if (L.oneway) return 0.2 * (L.hw - 1.8);
     return Math.min(L.hw * 0.5, Math.max(1.7, L.hw - 1.8 - (this.lane || 0) * 3.3)) * 0.98;
   }
@@ -140,8 +144,9 @@ export class Mover {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     const t = this.s / len;
     const dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len;
-    let off = this.laneOffset();
-    if (this.leftHand) off = -off;
+    let off;
+    if (this.mode === 'car' && this.L.carOffs) off = this.L.carOffs[this.dir > 0 ? 1 : 0] * this.dir; // 주차 차량을 피한 자리
+    else { off = this.laneOffset(); if (this.leftHand && this.mode === 'car') off = -off; }
     // 오른쪽 = (-dz, dx)
     return [a[0] + (b[0] - a[0]) * t - dz * off, a[1] + (b[1] - a[1]) * t + dx * off];
   }

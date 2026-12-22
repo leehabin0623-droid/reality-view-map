@@ -1,8 +1,11 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js';
-import { treeGeoms, lampGeoms } from './models.js';
+import { polygons, clipLine, clipRing } from './mvt.js?v=12';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=12';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=12';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=12';
+import { buildStreets, Y_ROAD } from './streets.js?v=12';
+import { placeSigns } from './signs.js?v=12';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -11,8 +14,6 @@ const WIDTH = {
   minor: [7, 4.2], service: [4.5, 3.6], track: [3.2, 3], raceway: [8, 8], busway: [7, 3.6], bus_guideway: [7, 3.6]
 };
 const CAR = new Set(Object.keys(WIDTH));
-const SIDEWALK = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'minor']);
-const TREES = new Set(['primary', 'secondary']);
 export const isWalkLine = (p) => p.class === 'path' || p.class === 'pedestrian' ||
   ['footway', 'sidewalk', 'steps', 'pedestrian', 'path', 'crossing', 'bridleway', 'cycleway'].includes(p.subclass);
 
@@ -22,125 +23,7 @@ export function roadWidth(cls, oneway) {
   return oneway ? w[1] : w[0];
 }
 
-class Buf {
-  constructor(color = false) { this.p = []; this.n = []; this.u = []; this.c = color ? [] : null; }
-  v(x, y, z, nx, ny, nz, u, w, col) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.u.push(u, w); if (this.c) this.c.push(col.r, col.g, col.b); }
-  // 위를 향하는 바닥 삼각형 (평면 UV)
-  triUp(a, b, c, y, s, col) {
-    const cr = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
-    if (cr < 0) { const t = b; b = c; c = t; }
-    for (const q of [a, b, c]) this.v(q[0], y, q[1], 0, 1, 0, q[0] / s, q[1] / s, col);
-  }
-  get empty() { return !this.p.length; }
-  geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    if (this.c) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.computeBoundingSphere();
-    return g;
-  }
-}
-
-/* ---------- 선 도형 도구 (점: [x,z]) ---------- */
-function normals(pts) {
-  const n = pts.length, out = [];
-  for (let i = 0; i < n; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(n - 1, i + 1)];
-    let d1x = b[0] - a[0], d1z = b[1] - a[1], d2x = c[0] - b[0], d2z = c[1] - b[1];
-    const l1 = Math.hypot(d1x, d1z) || 1, l2 = Math.hypot(d2x, d2z) || 1;
-    d1x /= l1; d1z /= l1; d2x /= l2; d2z /= l2;
-    if (i === 0) { d1x = d2x; d1z = d2z; }
-    if (i === n - 1) { d2x = d1x; d2z = d1z; }
-    // 진행 방향의 오른쪽 = (-dz, dx)
-    const r1x = -d1z, r1z = d1x, r2x = -d2z, r2z = d2x;
-    let mx = r1x + r2x, mz = r1z + r2z;
-    const ml = Math.hypot(mx, mz);
-    if (ml < 1e-6) { out.push([r2x, r2z]); continue; }
-    mx /= ml; mz /= ml;
-    const k = Math.min(3, 1 / Math.max(0.2, mx * r2x + mz * r2z));
-    out.push([mx * k, mz * k]);
-  }
-  return out;
-}
-
-export function offsetLine(pts, d) {
-  const ns = normals(pts);
-  return pts.map((p, i) => [p[0] + ns[i][0] * d, p[1] + ns[i][1] * d]);
-}
-
-function ribbon(buf, pts, hw, y, s, col) {
-  if (pts.length < 2) return;
-  const ns = normals(pts);
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i], b = pts[i + 1], na = ns[i], nb = ns[i + 1];
-    const al = [a[0] - na[0] * hw, a[1] - na[1] * hw], ar = [a[0] + na[0] * hw, a[1] + na[1] * hw];
-    const bl = [b[0] - nb[0] * hw, b[1] - nb[1] * hw], br = [b[0] + nb[0] * hw, b[1] + nb[1] * hw];
-    buf.triUp(al, ar, br, y, s, col); buf.triUp(al, br, bl, y, s, col);
-  }
-}
-
-function disc(buf, c, r, y, s, col, seg = 12) {
-  for (let i = 0; i < seg; i++) {
-    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-    buf.triUp(c, [c[0] + Math.cos(a0) * r, c[1] + Math.sin(a0) * r], [c[0] + Math.cos(a1) * r, c[1] + Math.sin(a1) * r], y, s, col);
-  }
-}
-
-function dashes(pts, on, off) {
-  const out = [];
-  let state = true, left = on, cur = [pts[0]];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    let a = pts[i]; const b = pts[i + 1];
-    let segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    while (segLen > 1e-6) {
-      const step = Math.min(left, segLen);
-      const t = step / segLen;
-      const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      if (state) cur.push(p);
-      segLen -= step; left -= step; a = p;
-      if (left <= 1e-6) {
-        if (state) { if (cur.length > 1) out.push(cur); }
-        state = !state; left = state ? on : off; cur = [p];
-      }
-    }
-  }
-  if (state && cur.length > 1) out.push(cur);
-  return out;
-}
-
-function lineLength(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; }
-
-function along(pts, step, fn, start = step / 2) {
-  let need = start;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    let s = need;
-    while (s <= L) {
-      const t = s / L;
-      fn([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], [(b[0] - a[0]) / L, (b[1] - a[1]) / L]);
-      s += step;
-    }
-    need = s - L;
-  }
-}
-
-function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; }
-function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-
-function pointInRing(x, z, r) {
-  let ins = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-    const a = r[i], b = r[j];
-    if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) ins = !ins;
-  }
-  return ins;
-}
-
 function ringPts(flat, tf) { const o = []; for (let i = 0; i < flat.length; i += 2) o.push(tf(flat[i], flat[i + 1])); return o; }
-function areaOf(r) { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += r[j][0] * r[i][1] - r[i][0] * r[j][1]; return a / 2; }
 
 function triangulate(buf, rings, y, s, col) {
   const contour = rings[0].map((p) => new THREE.Vector2(p[0], p[1]));
@@ -162,8 +45,9 @@ const FACADE_PAL = [
 ].map((l) => l.map((c) => new THREE.Color(c)));
 const ROOF_PAL = ['#9d9e9c', '#8a8c8e', '#a9a49a', '#7f8a86', '#b0aeaa'].map((c) => new THREE.Color(c));
 const WHITE = new THREE.Color('#ffffff');
+const PARK_COLORS = ['#e9eaec', '#1c1e21', '#9aa0a6', '#c5c9cd', '#2f3d52', '#6d1f22', '#f4f4f2', '#3c4a3b', '#857a6a', '#20242a'];
 let _bg = null;
-const beaconGeo = () => _bg || (_bg = new THREE.SphereGeometry(0.45, 8, 6));
+const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작은 불빛이라 8면이면 충분
 
 /**
  * @returns {{group:THREE.Group, lines:Array, names:Array, lamps:Array}}
@@ -178,7 +62,8 @@ export function buildTile(data, tz, tx, ty, O, M) {
 
   const B = {
     walls: [new Buf(true), new Buf(true), new Buf(true)], roofs: new Buf(true), shop: new Buf(true), mech: new Buf(true), pad: new Buf(),
-    asphalt: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), yellow: new Buf(),
+    asphalt: new Buf(), flush: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), whiteFlush: new Buf(), yellow: new Buf(), blue: new Buf(),
+    curb: new Buf(), curbTop: new Buf(), tactile: new Buf(), pit: new Buf(),
     grass: new Buf(), wood: new Buf(), sand: new Buf(), pitch: new Buf(), track: new Buf(), water: new Buf(), rail: new Buf(), plaza: new Buf()
   };
   const trees = [], lamps = [], lines = [], names = [], blds = [];
@@ -203,7 +88,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
           const want = Math.min(kind === 'wood' ? 220 : 90, ar / (kind === 'wood' ? 140 : 400));
           let minx = 1e9, minz = 1e9, maxx = -1e9, maxz = -1e9;
           for (const p of rings[0]) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
-          for (let k = 0, tries = 0; k < want && tries < want * 4; tries++) {
+          for (let k = 0, tries = 0; k < want && tries < want * 4 && trees.length < 450; tries++) {
             const x = minx + R() * (maxx - minx), z = minz + R() * (maxz - minz);
             if (!pointInRing(x, z, rings[0]) || rings.slice(1).some((h) => pointInRing(x, z, h))) continue;
             trees.push([x, z, 0.85 + R() * 0.6]); k++;
@@ -335,8 +220,25 @@ export function buildTile(data, tz, tx, ty, O, M) {
     }
   }
 
+  /* 건물 자리 격자 (가로수·신호등이 건물 안에 서지 않게) */
+  const BG = 25, bgrid = new Map();
+  for (const b of blds) {
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (const p of b.ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    b.bb = [x0, z0, x1, z1];
+    for (let x = Math.floor(x0 / BG); x <= Math.floor(x1 / BG); x++) for (let z = Math.floor(z0 / BG); z <= Math.floor(z1 / BG); z++) {
+      const k = x + ',' + z; let l = bgrid.get(k); if (!l) bgrid.set(k, (l = [])); l.push(b);
+    }
+  }
+  const inBld = (x, z) => {
+    const l = bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG));
+    if (!l) return false;
+    for (const b of l) if (x >= b.bb[0] && x <= b.bb[2] && z >= b.bb[1] && z <= b.bb[3] && b.bottom < 3 && pointInRing(x, z, b.ring)) return true;
+    return false;
+  };
+
   /* 도로·인도 */
-  const caps = [];
+  const carLines = [];
   for (const f of data.transportation || []) {
     if (f.type !== 2) continue;
     const p = f.props;
@@ -346,91 +248,46 @@ export function buildTile(data, tz, tx, ty, O, M) {
     const oneway = p.oneway === 1 ? 1 : p.oneway === -1 ? -1 : 0;
     const walk = isWalkLine(p);
     const rail = cls === 'rail';
+    const car = CAR.has(cls);
     const width = rail ? 3.4 : roadWidth(cls, !!oneway);
     const hw = width / 2;
     for (const part of f.parts) {
       for (const seg of clipLine(part, E)) {
-        const pts = ringPts(seg, tf);
+        let pts = ringPts(seg, tf);
         if (pts.length < 2) continue;
-        if (!rail) lines.push({ pts, cls, sub: p.subclass || '', oneway, walk, hw, tunnel, car: CAR.has(cls) });
+        if (car && !tunnel) pts = densify(pts, 15);
+        const L = { pts, cls, sub: p.subclass || '', oneway, walk, hw, tunnel, car, ramp: p.ramp === 1, bridge: p.brunnel === 'bridge' };
+        if (!rail) lines.push(L);
         if (tunnel) continue;
-        if (rail) { ribbon(B.rail, pts, hw, 0.05, 6); continue; }
+        if (rail) { ribbon(B.rail, pts, hw, 0, 6); continue; }
         if (walk) {
           const b = p.subclass === 'cycleway' ? B.plaza : B.path;
-          ribbon(b, pts, cls === 'pedestrian' || p.subclass === 'pedestrian' ? 3 : 1.4, 0.06, 2);
+          ribbon(b, pts, cls === 'pedestrian' || p.subclass === 'pedestrian' ? 3 : 1.4, 0, 2);
           continue;
         }
-        ribbon(B.asphalt, pts, hw, 0.1, 7);
-        caps.push([pts[0], hw], [pts[pts.length - 1], hw]);
-        // 인도와 가로수·가로등
-        if (SIDEWALK.has(cls) && p.brunnel !== 'bridge') {
-          const sw = cls === 'minor' ? 2.2 : 3.4;
-          for (const side of [1, -1]) {
-            const ctr = offsetLine(pts, side * (hw + sw / 2));
-            ribbon(B.sidewalk, ctr, sw / 2, 0.08, 2);
-          }
-          if (TREES.has(cls) || (cls === 'tertiary' && R() < 0.5)) {
-            for (const side of [1, -1]) {
-              along(offsetLine(pts, side * (hw + 0.9)), 13 + R() * 3, (q) => trees.push([q[0], q[1], 0.75 + R() * 0.45]));
-            }
-          }
-          if (cls !== 'minor') {
-            let k = 0;
-            along(offsetLine(pts, hw + 0.4), 32, (q, d) => { lamps.push([q[0], q[1], Math.atan2(-d[1], d[0]) ]); k++; }, 12);
-          }
-        }
-        // 차선
-        const total = lineLength(pts);
-        if (total < 4) continue;
-        const major = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(cls);
-        if (!major) continue;
-        const lane = 3.3;
-        if (oneway) {
-          const nl = Math.max(1, Math.round(width / lane));
-          const lw = width / nl;
-          for (let k = 1; k < nl; k++) for (const d of dashes(offsetLine(pts, -hw + k * lw), 3, 5)) ribbon(B.white, d, 0.08, 0.13, 5);
-          ribbon(B.white, offsetLine(pts, hw - 0.35), 0.08, 0.13, 5);
-          ribbon(B.yellow, offsetLine(pts, -hw + 0.35), 0.08, 0.13, 5);
-        } else {
-          ribbon(B.yellow, offsetLine(pts, 0.17), 0.08, 0.13, 5);
-          ribbon(B.yellow, offsetLine(pts, -0.17), 0.08, 0.13, 5);
-          const per = Math.max(1, Math.floor(hw / lane));
-          const lw = (hw - 0.3) / per;
-          for (const side of [1, -1]) {
-            for (let k = 1; k < per; k++) for (const d of dashes(offsetLine(pts, side * (0.3 + k * lw)), 3, 5)) ribbon(B.white, d, 0.08, 0.13, 5);
-            ribbon(B.white, offsetLine(pts, side * (hw - 0.35)), 0.08, 0.13, 5);
-          }
-        }
+        if (car) carLines.push(L);
       }
     }
   }
-  for (const [c, r] of caps) disc(B.asphalt, c, r, 0.1, 7);
+  const st = buildStreets(carLines, B, { alley: !!O.alley, leftHand: !!O.leftHand, inBld, seed });
+  // 공원 나무가 찻길 위에 서지 않게
+  for (let i = trees.length - 1; i >= 0; i--) if (st.onRoad(trees[i][0], trees[i][1], 0.4)) trees.splice(i, 1);
+  const parkTrees = trees.length;
+  trees.push(...st.trees);
+  lamps.push(...st.lamps);
 
-  /* 차도 위에 놓인 가로수·가로등 빼기 */
-  const G = 12, road = new Map();
-  for (const L of lines) {
-    if (!L.car || L.tunnel) continue;
-    for (let i = 0; i + 1 < L.pts.length; i++) {
-      const a = L.pts[i], b = L.pts[i + 1];
-      const x0 = Math.floor((Math.min(a[0], b[0]) - L.hw) / G), x1 = Math.floor((Math.max(a[0], b[0]) + L.hw) / G);
-      const z0 = Math.floor((Math.min(a[1], b[1]) - L.hw) / G), z1 = Math.floor((Math.max(a[1], b[1]) + L.hw) / G);
-      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-        const k = x + ',' + z; let l = road.get(k); if (!l) road.set(k, (l = [])); l.push([a, b, L.hw]);
-      }
-    }
+  /* 1층 가게 간판 (실제 가게 이름) */
+  const pois = [];
+  for (const f of data.poi || []) {
+    const p = f.props;
+    if (f.type !== 1 || !f.parts[0]) continue;
+    const nm = p['name:ko'] || p.name;
+    if (!nm) continue;
+    const [px, py] = f.parts[0];
+    if (px < 0 || py < 0 || px > E || py > E) continue;
+    pois.push({ p: tf(px, py), name: String(nm), cls: p.class, sub: p.subclass || '', rank: +p.rank || 100, level: p.level != null ? +p.level : null });
   }
-  const onRoad = (x, z, pad) => {
-    const l = road.get(Math.floor(x / G) + ',' + Math.floor(z / G));
-    if (!l) return false;
-    for (const [a, b, hw] of l) {
-      const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));
-      if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < hw + pad) return true;
-    }
-    return false;
-  };
-  for (let i = trees.length - 1; i >= 0; i--) if (onRoad(trees[i][0], trees[i][1], 0.4)) trees.splice(i, 1);
-  for (let i = lamps.length - 1; i >= 0; i--) if (onRoad(lamps[i][0], lamps[i][1], 0.1)) lamps.splice(i, 1);
+  const signs = placeSigns(pois, (x, z) => bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG)) || [], st.onRoad);
 
   /* 랜드마크 이름 표지 */
   const labels = [];
@@ -469,11 +326,12 @@ export function buildTile(data, tz, tx, ty, O, M) {
 
   /* 메시 만들기 */
   const group = new THREE.Group();
-  const add = (buf, mat, { cast = false, receive = true } = {}) => {
+  const add = (buf, mat, { cast = false, receive = true, order = 0 } = {}) => {
     if (buf.empty) return null;
     const mesh = new THREE.Mesh(buf.geometry(), mat);
     mesh.castShadow = cast; mesh.receiveShadow = receive;
     mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = order;
     group.add(mesh);
     return mesh;
   };
@@ -488,35 +346,90 @@ export function buildTile(data, tz, tx, ty, O, M) {
     beacons.forEach((b, i) => bm.setMatrixAt(i, m4.makeTranslation(b[0], b[1], b[2])));
     bm.computeBoundingSphere(); group.add(bm);
   }
-  for (const k of ['grass', 'wood', 'sand', 'pitch', 'track', 'water', 'rail', 'plaza', 'path', 'sidewalk', 'asphalt', 'white', 'yellow']) add(B[k], M[k]);
+  // 바닥에 붙은 것들은 깊이를 쓰지 않고 순서대로 덮어 그려요 (차도는 그보다 낮게, 깊이를 써서)
+  const GROUND = ['water', 'grass', 'wood', 'sand', 'pitch', 'track', 'rail', 'plaza', 'path', 'flush', 'whiteFlush', 'sidewalk', 'tactile', 'curbTop', 'pit'];
+  GROUND.forEach((k, i) => add(B[k], M[k], { order: -9 + i * 0.1 }));
+  for (const k of ['asphalt', 'white', 'yellow', 'blue']) add(B[k], M[k]);
+  add(B.curb, M.curb);
 
-  // 가로수 (인스턴스)
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s3 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+  const chunks = [];
+  const inst = (geo, mat, list, setM, { cast = true, receive = true, colors = null, kind = null } = {}) => {
+    if (!list.length) return null;
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((it, i) => { setM(it, m4); im.setMatrixAt(i, m4); if (colors) im.setColorAt(i, colors(it, col)); });
+    im.castShadow = cast; im.receiveShadow = receive;
+    im.computeBoundingSphere(); group.add(im);
+    if (kind) { const c = im.boundingSphere.center; chunks.push({ mesh: im, x: c.x, z: c.z, r: im.boundingSphere.radius, kind, cast }); }
+    return im;
+  };
+  // 많은 것(나무·주차 차량)은 약 500m 칸으로 나눠서, 멀리 있는 칸은 화면에서 빼요
+  const CH = 480;
+  const byChunk = (list, xz) => {
+    const m = new Map();
+    list.forEach((it) => { const [x, z] = xz(it); const k = Math.floor(x / CH) + ',' + Math.floor(z / CH); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
+    return [...m.values()];
+  };
+  // 가로수 (잎 카드) : 공원 나무와 길가 나무는 모양이 조금 달라요
   if (trees.length) {
     const tg = treeGeoms();
-    const trunk = new THREE.InstancedMesh(tg.trunk, M.trunk, trees.length);
-    const crown = new THREE.InstancedMesh(tg.crown, M.leaf, trees.length);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
-    trees.forEach(([x, z, k], i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), R() * 6.28);
-      m4.compose(v.set(x, 0, z), q, s.set(k, k * (0.9 + R() * 0.3), k));
-      trunk.setMatrixAt(i, m4); crown.setMatrixAt(i, m4);
-      c.setHSL(0.22 + R() * 0.09, 0.4 + R() * 0.2, 0.22 + R() * 0.09);
-      crown.setColorAt(i, c);
+    const byV = [[], []];
+    trees.forEach((t, i) => byV[i < parkTrees ? 1 : 0].push(t));
+    byV.forEach((all, vi) => {
+      for (const list of byChunk(all, (t) => t)) {
+        const its = list.map(([x, z, k]) => {
+          q.setFromAxisAngle(up, R() * 6.28);
+          return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), new THREE.Color().setHSL(0.24 + R() * 0.07, 0.25 + R() * 0.2, 0.78 + R() * 0.17)];
+        });
+        inst(tg[vi].trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
+        inst(tg[vi].crown, M.leaf, its, ([m], o) => o.copy(m), { colors: ([, c]) => c, kind: 'tree' });
+      }
     });
-    for (const im of [trunk, crown]) { im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); group.add(im); }
   }
   if (lamps.length) {
     const lg = lampGeoms();
-    const meshes = [new THREE.InstancedMesh(lg.pole, M.metal, lamps.length), new THREE.InstancedMesh(lg.arm, M.metal, lamps.length), new THREE.InstancedMesh(lg.head, M.lamp, lamps.length)];
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-    lamps.forEach(([x, z, a], i) => {
-      q.setFromAxisAngle(up, a);
-      m4.compose(v.set(x, 0, z), q, s);
-      for (const im of meshes) im.setMatrixAt(i, m4);
+    const setL = ([x, z, a], o) => o.compose(v.set(x, 0, z), q.setFromAxisAngle(up, a), s3.set(1, 1, 1));
+    inst(lg.pole, M.metal, lamps, setL); inst(lg.arm, M.metal, lamps, setL); inst(lg.head, M.lamp, lamps, setL, { cast: false });
+  }
+  if (st.utils.length) {
+    const ug = utilGeoms();
+    const setU = ([x, z, a], o) => o.compose(v.set(x, 0, z), q.setFromAxisAngle(up, a), s3.set(1, 1, 1));
+    for (const list of byChunk(st.utils, (u) => u)) {
+      inst(ug.pole, M.concrete, list, setU, { kind: 'tree' });
+      inst(ug.rig, M.metal, list, setU, { cast: false, kind: 'tree' });
+      inst(ug.head, M.lamp, list, setU, { cast: false, kind: 'tree' });
+    }
+  }
+  // 신호등
+  const sg = signalGeoms(), pg = pedGeoms();
+  const flat = (x, z, yaw, o) => o.compose(v.set(x, 0, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
+  inst(sg.pole, M.sigPole, st.poles, ([x, z], o) => o.makeTranslation(x, 0, z));
+  inst(sg.arm, M.sigPole, st.arms, ([x, z, a, len], o) => o.compose(v.set(x, 0, z), q.setFromAxisAngle(up, a), s3.set(len, 1, 1)));
+  inst(sg.head, M.sigBody, st.heads, ([x, z, yaw], o) => flat(x, z, yaw, o));
+  const lampAt = (x, z, yaw, lx, ly, lz, o) => { flat(x, z, yaw, o); return o.multiply(new THREE.Matrix4().makeTranslation(lx, ly, lz)); };
+  for (const axis of [0, 1]) {
+    const hs = st.heads.filter((h) => h[3] === axis);
+    ['r', 'y', 'a', 'g'].forEach((c, ci) => {
+      const mat = c === 'a' ? M.sigOff : M.sigLamp[c][axis];
+      inst(sg.lamp, mat, hs, ([x, z, yaw], o) => lampAt(x, z, yaw, sg.lampX[ci], sg.lampY, sg.lampZ, o), { cast: false, receive: false });
     });
-    meshes.forEach((im, i) => { im.castShadow = i < 2; im.computeBoundingSphere(); group.add(im); });
+    const ps = st.peds.filter((h) => h[3] === axis);
+    inst(pg.lamp, M.pedLamp.r[axis], ps, ([x, z, yaw], o) => lampAt(x, z, yaw, 0, pg.redY, pg.lampZ, o), { cast: false, receive: false });
+    inst(pg.lamp, M.pedLamp.g[axis], ps, ([x, z, yaw], o) => lampAt(x, z, yaw, 0, pg.greenY, pg.lampZ, o), { cast: false, receive: false });
+  }
+  inst(pg.pole, M.sigPole, st.peds, ([x, z, yaw], o) => flat(x, z, yaw, o));
+  inst(pg.box, M.sigBody, st.peds, ([x, z, yaw], o) => flat(x, z, yaw, o));
+  // 길가에 세워 둔 차
+  if (st.parked.length) {
+    const cg = parkedCarGeoms();
+    const setC = ([x, y, z, yaw], o) => o.compose(v.set(x, y, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
+    for (const list of byChunk(st.parked, ([x, , z]) => [x, z])) {
+      inst(cg.body, M.carPaint, list, setC, { colors: ([, , , , h], c) => c.set(PARK_COLORS[h % PARK_COLORS.length]), kind: 'car' });
+      inst(cg.glass, M.carGlass, list, setC, { cast: false, kind: 'car' });
+      inst(cg.wheels, M.carTire, list, setC, { cast: false, kind: 'car' });
+    }
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
-  const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]);
-  return { group, lines, names, lamps: lampPts, blds, labels };
+  const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]).concat(st.utils.map(([x, z, a]) => [x - Math.sin(a) * 1.1, z - Math.cos(a) * 1.1]));
+  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs };
 }
