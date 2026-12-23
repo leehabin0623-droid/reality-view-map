@@ -1,16 +1,16 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=15';
-import { decodeTile } from './rv/mvt.js?v=15';
-import { buildTile } from './rv/tile.js?v=15';
-import { Y_ROAD } from './rv/streets.js?v=15';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=15';
-import * as TX from './rv/textures.js?v=15';
-import { makeCar, makePerson, seasonAt } from './rv/models.js?v=15';
-import { buildLandmarks } from './rv/landmarks.js?v=15';
-import { SignBoard } from './rv/signs.js?v=15';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=15';
+import { Post } from './rv/post.js?v=16';
+import { decodeTile } from './rv/mvt.js?v=16';
+import { buildTile } from './rv/tile.js?v=16';
+import { Y_ROAD } from './rv/streets.js?v=16';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=16';
+import * as TX from './rv/textures.js?v=16';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=16';
+import { buildLandmarks } from './rv/landmarks.js?v=16';
+import { SignBoard } from './rv/signs.js?v=16';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=16';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -400,8 +400,9 @@ function initRenderer() {
     sigLamp: { r: [lampMat('#300'), lampMat('#300')], y: [lampMat('#320'), lampMat('#320')], g: [lampMat('#031'), lampMat('#031')] },
     pedLamp: { r: [lampMat('#300'), lampMat('#300')], g: [lampMat('#031'), lampMat('#031')] },
     carPaint: new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }),
-    carGlass: new THREE.MeshPhysicalMaterial({ color: '#0b0f14', metalness: 0.6, roughness: 0.08, clearcoat: 1 }),
-    carTire: new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.9 }),
+    // 유리(창·라이트)와 바퀴·그릴·번호판은 모델에 칠한 정점 색을 써요
+    carGlass: new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, metalness: 0.6, roughness: 0.08, clearcoat: 1 }),
+    carTire: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }),
   };
 
   M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
@@ -429,9 +430,9 @@ function resize() {
   if (S.real) S.real.resize();
 }
 
-function setQuality(k) {
+function setQuality(k, auto = false) {
   S.quality = k;
-  try { localStorage.setItem('rv-quality', k); } catch (e) { /* 무시 */ }
+  if (!auto) try { localStorage.setItem('rv-quality', k); } catch (e) { /* 무시 */ }
   const q = QUALITY[k];
   const { renderer, sun } = R;
   renderer.shadowMap.enabled = !!q.shadow;
@@ -562,7 +563,7 @@ function loadTile(t) {
       const data = decodeTile(buf, WANT);
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
-      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs;
+      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; S.nearDirty = true;
       S.signT = 0; S.signForce = true;
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
@@ -628,6 +629,8 @@ function unloadFar(p) {
     const [mx, mz] = tileCenter(tx, ty);
     if (Math.hypot(p[0] - mx, p[1] - mz) > ts * 1.9 && e.state !== 'loading') {
       if (e.group) { R.scene.remove(e.group); disposeGroup(e.group); }
+      for (const c of e.parked || []) c.dead = true;
+      S.nearDirty = true;
       S.graph.removeTile(key);
       S.tiles.delete(key);
       S.signForce = true;
@@ -748,7 +751,8 @@ async function open(sel) {
   if (!document.getElementById('rvx')) buildUI();
   if (!R) {
     initRenderer();
-    try { const q = localStorage.getItem('rv-quality'); if (q && QUALITY[q]) S.quality = q; S.qUser = localStorage.getItem('rv-quality-user') === '1'; } catch (e) { /* 무시 */ }
+    // 직접 고른 화질만 기억해요 (자동으로 낮춘 화질은 다음에 다시 시도)
+    try { S.qUser = localStorage.getItem('rv-quality-user') === '1'; const q = localStorage.getItem('rv-quality'); if (S.qUser && q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
   }
   session.id++;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
@@ -817,6 +821,7 @@ function close() {
   cancelAnimationFrame(S.raf);
   for (const [, e] of S.tiles) if (e.group) { R.scene.remove(e.group); disposeGroup(e.group); }
   S.tiles.clear(); S.graph = new Graph();
+  hideNearCars();
   clearNPC(S.traffic); clearNPC(S.peds);
   for (const l of S.lms || []) { R.scene.remove(l.group); l.group.traverse((o) => o.isMesh && o.geometry.dispose()); }
   for (const sp of S.lmLabels || []) { R.scene.remove(sp); sp.material.map.dispose(); sp.material.dispose(); }
@@ -946,7 +951,8 @@ function loop(now) {
 const SPEED = { buf: [], skip: 0 };
 function watchSpeed(ms) {
   if (S.qUser || S.quality === 'low') return;
-  if (S.anim || !$('rvx-load').hidden || !(ms > 0) || ms > 250) { SPEED.buf.length = 0; return; } // 탭이 가려졌거나 멈췄던 프레임은 빼요
+  // 탭이 가려졌거나 다른 창을 보고 있거나 멈췄던 프레임은 빼요
+  if (S.anim || !$('rvx-load').hidden || !(ms > 0) || ms > 250 || document.hidden || !document.hasFocus()) { SPEED.buf.length = 0; return; }
   if (SPEED.skip > 0) { SPEED.skip--; return; }
   SPEED.buf.push(ms);
   if (SPEED.buf.length < 150) return;
@@ -954,7 +960,7 @@ function watchSpeed(ms) {
   SPEED.buf.length = 0;
   if (a[a.length >> 1] < 38) return;
   const k = Object.keys(QUALITY);
-  setQuality(k[k.indexOf(S.quality) + 1]);
+  setQuality(k[k.indexOf(S.quality) + 1], true);
   SPEED.skip = 120;
   toast(`화면이 느려서 화질을 '${QUALITY[S.quality].label}'으로 낮췄어요`, 3500);
 }
@@ -1076,7 +1082,64 @@ function updateSignals(t) {
   }
 }
 
+/* ---------- 가까운 주차 차는 자세한 모델로 ---------- */
+// 멀리 있는 주차 차는 가벼운 모델을 칸마다 한꺼번에 그려요. 카메라에서 NEAR_CAR m 안의 차는
+// 그 자리를 비우고(크기 0) 바퀴 휠하우스·휠·라이트·번호판이 있는 모델로 따로 그려요.
+const NEAR_CAR = 70, NEAR_CAP = 160;
+const NC = { m4: new THREE.Matrix4(), q: new THREE.Quaternion(), v: new THREE.Vector3(), one: new THREE.Vector3(1, 1, 1), up: new THREE.Vector3(0, 1, 0), zero: new THREE.Matrix4().makeScale(0, 0, 0), col: new THREE.Color() };
+const carMatrix = (c) => NC.m4.compose(NC.v.set(c.x, c.y, c.z), NC.q.setFromAxisAngle(NC.up, c.yaw), NC.one);
+function nearPool() {
+  if (R.nearCars) return R.nearCars;
+  R.nearCars = parkedCarGeoms().near.map((g) => {
+    const body = new THREE.InstancedMesh(g.body, R.M.carPaint, NEAR_CAP);
+    body.setColorAt(0, NC.col.set('#ffffff'));
+    const parts = [body, new THREE.InstancedMesh(g.glassLit, R.M.carGlass, NEAR_CAP), new THREE.InstancedMesh(g.trim, R.M.carTire, NEAR_CAP)];
+    for (const m of parts) {
+      if (m !== body) m.instanceMatrix = body.instanceMatrix;
+      m.frustumCulled = false; m.count = 0; m.visible = false; m.receiveShadow = true;
+      R.scene.add(m);
+    }
+    body.castShadow = true; parts[2].castShadow = true;
+    return parts;
+  });
+  return R.nearCars;
+}
+function hideNearCars() {
+  for (const parts of R.nearCars || []) for (const m of parts) { m.count = 0; m.visible = false; }
+  S.nearList = []; S.nearAt = null;
+}
+function updateNearCars() {
+  const p = R.camera.position;
+  if (!S.nearDirty && S.nearAt && p.distanceToSquared(S.nearAt) < 9) return;
+  S.nearDirty = false;
+  S.nearAt = (S.nearAt || new THREE.Vector3()).copy(p);
+  const pool = nearPool(), touched = new Set();
+  // 지난번에 비워 둔 자리를 되돌려 놓고
+  for (const c of S.nearList || []) if (!c.dead) { c.mesh.setMatrixAt(c.i, carMatrix(c)); touched.add(c.mesh); }
+  // 가까운 차를 가까운 순서로 골라요
+  const near = [];
+  for (const e of S.tiles.values()) for (const c of e.parked || []) {
+    const d = (c.x - p.x) ** 2 + (c.y - p.y) ** 2 + (c.z - p.z) ** 2;
+    if (d < NEAR_CAR * NEAR_CAR) { c.d = d; near.push(c); }
+  }
+  near.sort((a, b) => a.d - b.d);
+  const n = pool.map(() => 0), shown = [];
+  for (const c of near) {
+    const t = c.t, body = pool[t][0];
+    if (n[t] >= NEAR_CAP) continue;
+    body.setMatrixAt(n[t], carMatrix(c)); body.setColorAt(n[t], NC.col.set(c.color)); n[t]++;
+    c.mesh.setMatrixAt(c.i, NC.zero); touched.add(c.mesh); shown.push(c);
+  }
+  for (const m of touched) m.instanceMatrix.needsUpdate = true;
+  pool.forEach((parts, t) => {
+    for (const m of parts) { m.count = n[t]; m.visible = n[t] > 0; }
+    parts[0].instanceMatrix.needsUpdate = true; parts[0].instanceColor.needsUpdate = true;
+  });
+  S.nearList = shown;
+}
+
 function render() {
+  if (S.open) updateNearCars();
   if (R.post) R.post.render(S.dt || 0.016);
   else R.renderer.render(R.scene, R.camera);
 }

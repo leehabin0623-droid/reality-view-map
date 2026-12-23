@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=15';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=16';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);

@@ -1,55 +1,27 @@
-// 차, 사람, 가로수, 가로등 모델 (특정 차종을 따라 하지 않은 일반 전기 세단)
+// 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
 import * as THREE from 'three';
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-
-function profile(pts, depth, bevel = 0.06) {
-  const s = new THREE.Shape();
-  s.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
-  s.closePath();
-  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 6 });
-  g.translate(0, 0, -depth / 2);
-  return g;
-}
-
-const BODY = [[2.32, 0.3], [2.38, 0.55], [2.28, 0.74], [1.9, 0.86], [0.95, 0.94], [-1.0, 0.98], [-2.05, 0.98], [-2.3, 0.86], [-2.36, 0.55], [-2.3, 0.3]];
-const GLASS = [[1.0, 0.9], [0.15, 1.38], [-0.95, 1.42], [-1.75, 1.2], [-2.08, 0.96]];
+import { carGeoms } from './cars.js?v=16';
 
 const shared = {};
-function carParts() {
-  if (shared.car) return shared.car;
-  const body = profile(BODY, 1.72);
-  const glass = profile(GLASS, 1.52, 0.08);
-  const tire = new THREE.CylinderGeometry(0.35, 0.35, 0.26, 24); tire.rotateX(Math.PI / 2);
-  const rim = new THREE.CylinderGeometry(0.24, 0.24, 0.27, 18); rim.rotateX(Math.PI / 2);
-  const bar = new THREE.BoxGeometry(0.05, 0.05, 1.5);
-  shared.car = { body, glass, tire, rim, bar };
-  return shared.car;
-}
-
 const mats = {};
 function m(key, make) { return mats[key] || (mats[key] = make()); }
 
-export function makeCar(color = '#f4f5f6', player = false) {
-  const p = carParts();
+export function makeCar(color = '#f4f5f6', player = false, type = (Math.random() * 3) | 0) {
+  const p = carGeoms().near[type];
   const g = new THREE.Group();
   const paint = m('paint' + color, () => new THREE.MeshPhysicalMaterial({ color, metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }));
-  const glassM = m('glass', () => new THREE.MeshPhysicalMaterial({ color: '#0b0f14', metalness: 0.6, roughness: 0.08, clearcoat: 1 }));
-  const tireM = m('tire', () => new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.9 }));
-  const rimM = m('rim', () => new THREE.MeshStandardMaterial({ color: '#8c9196', metalness: 0.8, roughness: 0.35 }));
+  const glassM = m('glass', () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, metalness: 0.6, roughness: 0.08, clearcoat: 1 }));
+  const trimM = m('trim', () => new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }));
   const headM = m('head', () => new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#eaf4ff', emissiveIntensity: 1.5 }));
   const tailM = m('tail', () => new THREE.MeshStandardMaterial({ color: '#7a0d10', emissive: '#ff1a1a', emissiveIntensity: 1.2 }));
   const b = new THREE.Mesh(p.body, paint); b.castShadow = true; g.add(b);
-  const gl = new THREE.Mesh(p.glass, glassM); gl.castShadow = true; g.add(gl);
-  for (const [x, z] of [[1.42, 0.8], [1.42, -0.8], [-1.45, 0.8], [-1.45, -0.8]]) {
-    const t = new THREE.Mesh(p.tire, tireM); t.position.set(x, 0.35, z); t.castShadow = true; g.add(t);
-    const r = new THREE.Mesh(p.rim, rimM); r.position.set(x, 0.35, z); g.add(r);
-  }
-  const hl = new THREE.Mesh(p.bar, headM); hl.position.set(2.33, 0.72, 0); g.add(hl);
-  const tl = new THREE.Mesh(p.bar, tailM); tl.position.set(-2.38, 0.8, 0); g.add(tl);
+  g.add(new THREE.Mesh(p.glass, glassM));
+  const t = new THREE.Mesh(p.trim, trimM); t.castShadow = true; g.add(t);
+  g.add(new THREE.Mesh(p.head, headM), new THREE.Mesh(p.tail, tailM));
   g.userData = { headM, tailM };
   if (player) {
-    // 바닥 표시(테슬라 화면처럼 내 차 주변의 은은한 원)
+    // 바닥 표시(내 차 주변의 은은한 원)
     const ring = new THREE.Mesh(new THREE.RingGeometry(2.9, 3.3, 48), new THREE.MeshBasicMaterial({ color: '#3d8bff', transparent: true, opacity: 0.35, depthWrite: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.scale.set(1.25, 0.85, 1);
     g.add(ring);
@@ -242,25 +214,8 @@ export function pedGeoms() {
   return shared.ped;
 }
 /* 주차된 차 (많이 그려야 해서 면 수를 줄인 모양) */
-export function parkedCarGeoms() {
-  if (shared.parked) return shared.parked;
-  const lowProfile = (pts, depth) => {
-    const sh = new THREE.Shape();
-    sh.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
-    sh.closePath();
-    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 1 });
-    g.translate(0, 0, -depth / 2);
-    return g;
-  };
-  const body = lowProfile(BODY, 1.74), glass = lowProfile(GLASS, 1.54);
-  const wheels = [];
-  for (const [x, z] of [[1.42, 0.8], [1.42, -0.8], [-1.45, 0.8], [-1.45, -0.8]]) {
-    const t = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 8); t.rotateX(Math.PI / 2); t.translate(x, 0.35, z); wheels.push(t);
-  }
-  shared.parked = { body, glass, wheels: mergeGeometries(wheels) };
-  return shared.parked;
-}
+/** 주차 차: 차종별 가까운 모델(near)과 먼 모델(far) */
+export function parkedCarGeoms() { return carGeoms(); }
 
 /* 골목 전봇대: 콘크리트 기둥 + 위쪽 가로대 + 골목 쪽으로 뻗은 가로등 */
 export function utilGeoms() {

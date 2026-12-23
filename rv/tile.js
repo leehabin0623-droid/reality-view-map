@@ -1,12 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=15';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=15';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=15';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=15';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=15';
-import { buildStreets, Y_ROAD } from './streets.js?v=15';
-import { placeSigns } from './signs.js?v=15';
+import { polygons, clipLine, clipRing } from './mvt.js?v=16';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=16';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=16';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=16';
+import { carTypeOf } from './cars.js?v=16';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=16';
+import { buildStreets, Y_ROAD } from './streets.js?v=16';
+import { placeSigns } from './signs.js?v=16';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -510,16 +511,28 @@ export function buildTile(data, tz, tx, ty, O, M) {
   inst(pg.pole, M.sigPole, st.peds, ([x, z, yaw], o) => flat(x, z, yaw, o));
   inst(pg.box, M.sigBody, st.peds, ([x, z, yaw], o) => flat(x, z, yaw, o));
   // 길가에 세워 둔 차
+  // 주차 차: 먼 모델은 칸마다 한꺼번에 그리고, 가까운 차는 reality.js가 자세한 모델로 바꿔 그려요
+  const parked = [];
   if (st.parked.length) {
     const cg = parkedCarGeoms();
     const setC = ([x, y, z, yaw], o) => o.compose(v.set(x, y, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
-    for (const list of byChunk(st.parked, ([x, , z]) => [x, z])) {
-      inst(cg.body, M.carPaint, list, setC, { colors: ([, , , , h], c) => c.set(PARK_COLORS[h % PARK_COLORS.length]), kind: 'car' });
-      inst(cg.glass, M.carGlass, list, setC, { cast: false, kind: 'car' });
-      inst(cg.wheels, M.carTire, list, setC, { cast: false, kind: 'car' });
+    for (const all of byChunk(st.parked, ([x, , z]) => [x, z])) {
+      cg.far.forEach((g, t) => {
+        const list = all.filter((c) => carTypeOf(c[4]) === t);
+        const body = inst(g.body, M.carPaint, list, setC, { colors: ([, , , , h], c) => c.set(PARK_COLORS[h % PARK_COLORS.length]), kind: 'car' });
+        if (!body) return;
+        // 유리·바퀴는 차체와 같은 위치 버퍼를 함께 써요 (가까운 차를 숨길 때 한 번만 고치면 돼요)
+        for (const [geo, mat] of [[g.glassLit, M.carGlass], [g.trim, M.carTire]]) {
+          const im = new THREE.InstancedMesh(geo, mat, list.length);
+          im.instanceMatrix = body.instanceMatrix; im.boundingSphere = body.boundingSphere;
+          im.castShadow = false; im.receiveShadow = true; group.add(im);
+          chunks.push({ mesh: im, x: body.boundingSphere.center.x, z: body.boundingSphere.center.z, r: body.boundingSphere.radius, kind: 'car', cast: false });
+        }
+        list.forEach(([x, y, z, yaw, h], i) => parked.push({ x, y, z, yaw, t, color: PARK_COLORS[h % PARK_COLORS.length], mesh: body, i }));
+      });
     }
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
   const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]).concat(st.utils.map(([x, z, a]) => [x - Math.sin(a) * 1.1, z - Math.cos(a) * 1.1]));
-  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs };
+  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs, parked };
 }
