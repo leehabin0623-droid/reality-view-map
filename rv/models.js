@@ -1,7 +1,7 @@
 // 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
 import * as THREE from 'three';
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { carGeoms } from './cars.js?v=16';
+import { carGeoms } from './cars.js?v=17';
 
 const shared = {};
 const mats = {};
@@ -236,4 +236,98 @@ export function lampGeoms() {
   const head = new THREE.BoxGeometry(0.28, 0.1, 0.6); head.translate(0, 7.85, -1.45);
   shared.lamp = { pole, arm, head };
   return shared.lamp;
+}
+
+/* ---------- 길가 소품 (정점 색 하나의 재질로 그려요) ---------- */
+const vcol = (g, hex) => {
+  if (g.attributes.uv) g.deleteAttribute('uv');
+  const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g;
+};
+const at = (g, x, y, z) => { g.translate(x, y, z); return g; };
+// 두 점을 잇는 가는 쇠막대 (네모 기둥, 위아래 막지 않음)
+function rod(a, b, t) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const g = new THREE.CylinderGeometry(t, t, d.length(), 4, 1, true);
+  g.rotateY(Math.PI / 4);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return g;
+}
+
+/** 소화전(빨강·노랑), 쓰레기통(초록·회색), 주차 표지판, 볼라드, 맨홀. 앞(+z)이 찻길 쪽 */
+export function propGeoms() {
+  if (shared.props) return shared.props;
+  const hydrant = (body) => {
+    const cap = '#c4c8cc';
+    const parts = [
+      at(vcol(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 10), body), 0, 0.04, 0),
+      at(vcol(new THREE.CylinderGeometry(0.115, 0.125, 0.52, 10, 1, true), body), 0, 0.34, 0),
+      at(vcol(new THREE.CylinderGeometry(0.145, 0.145, 0.07, 10), body), 0, 0.635, 0),
+      at(vcol(new THREE.SphereGeometry(0.12, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), body), 0, 0.665, 0),
+      at(vcol(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 5), cap), 0, 0.8, 0)
+    ];
+    for (const sx of [-1, 1]) { const n = vcol(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 8), cap); n.rotateZ(Math.PI / 2); parts.push(at(n, sx * 0.15, 0.45, 0)); }
+    const f = vcol(new THREE.CylinderGeometry(0.068, 0.068, 0.1, 8), cap); f.rotateX(Math.PI / 2); parts.push(at(f, 0, 0.47, 0.15));
+    return mergeGeometries(parts);
+  };
+  const bin = (body) => mergeGeometries([
+    at(vcol(new THREE.CylinderGeometry(0.29, 0.25, 0.82, 12, 1, true), body), 0, 0.41, 0),
+    at(vcol(new THREE.CylinderGeometry(0.25, 0.25, 0.02, 12), body), 0, 0.01, 0),
+    at(vcol(new THREE.CylinderGeometry(0.275, 0.275, 0.02, 12), '#2b2b2a'), 0, 0.72, 0), // 안에 담긴 쓰레기
+    at(vcol(new THREE.TorusGeometry(0.29, 0.022, 4, 12).rotateX(Math.PI / 2), body), 0, 0.82, 0)
+  ]);
+  // 표지판은 길 방향(±z)을 봐요
+  const sign = mergeGeometries([
+    at(vcol(new THREE.CylinderGeometry(0.03, 0.03, 2.9, 6), '#80848a'), 0, 1.45, 0),
+    at(vcol(new THREE.BoxGeometry(0.3, 0.42, 0.02), '#f1f1ee'), 0, 2.45, 0.04),
+    at(vcol(new THREE.BoxGeometry(0.3, 0.08, 0.024), '#b3262a'), 0, 2.6, 0.04),
+    at(vcol(new THREE.BoxGeometry(0.3, 0.3, 0.02), '#f1f1ee'), 0, 2.0, 0.04),
+    at(vcol(new THREE.BoxGeometry(0.3, 0.07, 0.024), '#23703f'), 0, 2.1, 0.04)
+  ]);
+  const bollard = mergeGeometries([
+    at(vcol(new THREE.CylinderGeometry(0.09, 0.1, 0.78, 8, 1, true), '#9ea3a8'), 0, 0.39, 0),
+    at(vcol(new THREE.CylinderGeometry(0.096, 0.096, 0.07, 8, 1, true), '#e2b320'), 0, 0.66, 0),
+    at(vcol(new THREE.SphereGeometry(0.09, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), '#9ea3a8'), 0, 0.78, 0)
+  ]);
+  const man = mergeGeometries([
+    vcol(new THREE.CircleGeometry(0.29, 14), '#3a3b3d'),
+    vcol(new THREE.RingGeometry(0.29, 0.34, 14), '#55575a')
+  ]);
+  man.rotateX(-Math.PI / 2);
+  shared.props = { hyd: hydrant('#b3221b'), hydY: hydrant('#d6a21f'), bin: bin('#2f4d36'), binG: bin('#5a5f64'), sign, boll: bollard, man };
+  return shared.props;
+}
+
+/** 현관 계단(k칸, 한 칸 18cm)과 양옆 검은 쇠 난간. 벽은 z = 0, 계단은 +z 쪽으로 나와요 */
+export function stoopGeoms(k) {
+  shared.stoop = shared.stoop || {};
+  if (shared.stoop[k]) return shared.stoop[k];
+  const rise = 0.18, tread = 0.28, D0 = 0.9, W = 1.7, h = k * rise, Hr = 0.9;
+  const steps = [];
+  for (let j = 0; j < k; j++) {
+    const hh = h - j * rise, d = D0 + j * tread;
+    const b = new THREE.BoxGeometry(W, hh, d); b.deleteAttribute('uv'); b.translate(0, hh / 2, d / 2); steps.push(b);
+  }
+  const rail = [];
+  const zEnd = k > 1 ? D0 + (k - 1.5) * tread : D0;
+  const yRail = (z) => (z <= D0 || k < 2 ? h + Hr : h + Hr - ((z - D0) / (zEnd - D0)) * (h - rise));
+  for (const sx of [-1, 1]) {
+    const x = sx * (W / 2 - 0.05);
+    rail.push(rod([x, h + Hr, 0.03], [x, h + Hr, D0], 0.024));
+    if (k > 1) rail.push(rod([x, h + Hr, D0], [x, rise + Hr, zEnd], 0.024));
+    rail.push(rod([x, h, D0], [x, h + Hr + 0.04, D0], 0.032));
+    rail.push(rod([x, rise, zEnd], [x, rise + Hr + 0.06, zEnd], 0.036));
+    for (let z = 0.18; z < D0 - 0.08; z += 0.15) rail.push(rod([x, h, z], [x, h + Hr, z], 0.011));
+    for (let j = 1; j < k; j++) for (const f of [0.3, 0.75]) {
+      const z = D0 + (j - 1 + f) * tread;
+      if (z > zEnd - 0.05) continue;
+      rail.push(rod([x, h - j * rise, z], [x, yRail(z), z], 0.011));
+    }
+  }
+  for (const g of rail) g.deleteAttribute('uv');
+  shared.stoop[k] = { steps: mergeGeometries(steps), rail: mergeGeometries(rail) };
+  return shared.stoop[k];
 }

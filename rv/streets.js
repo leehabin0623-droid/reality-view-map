@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=16';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=17';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -101,7 +101,7 @@ export function buildStreets(lines, B, ctx) {
   const west = ctx.region === 'us' || ctx.region === 'eu'; // 주택가에 가로수·주차 줄이 많은 곳
   const RH = leftHand ? -1 : 1;
   const R = rng(ctx.seed ^ 0x5bd1e995);
-  const out = { trees: [], lamps: [], utils: [], wires: [], poles: [], arms: [], heads: [], peds: [], parked: [] };
+  const out = { trees: [], lamps: [], utils: [], wires: [], poles: [], arms: [], heads: [], peds: [], parked: [], props: [] };
   lines.forEach((L, id) => {
     L.id = id;
     L.flush = L.cls === 'service' || L.cls === 'track' || L.cls === 'raceway' || (alley && L.cls === 'minor');
@@ -366,6 +366,11 @@ export function buildStreets(lines, B, ctx) {
           if (sd > 0 ? q.mR : q.mL) continue;
           const e = sd > 0 ? q.eR : q.eL;
           rect(B.tactile, q, sd * (e + 0.3), sd * (e + 0.9), -cw / 2 + 0.3, cw / 2 - 0.3, 0, 0.3);
+          // 차가 인도로 못 올라오게 세운 볼라드 (횡단보도 폭에 1.5m 간격)
+          if (R() < 0.6) for (let a = -cw / 2 + 0.5; a <= cw / 2 - 0.5 + 0.01; a += 1.5) {
+            const p = off(q, sd * (e + 0.22), a);
+            if (!onRoad(p[0], p[1], 0.05) && !inBld(p[0], p[1])) out.props.push([p[0], p[1], 0, 'boll']);
+          }
         }
         if (C.sig) { // 보행 신호등 (길 건너편을 바라봄)
           for (const sd of [1, -1]) {
@@ -493,9 +498,53 @@ export function buildStreets(lines, B, ctx) {
       else L.carOffs = [-RH * 0.7, RH * 0.7];
     }
   }
+  /* ---- 8) 길가 소품: 모퉁이 소화전·쓰레기통, 블록 중간 주차 표지판(미국·유럽), 찻길 맨홀 ---- */
+  const us = ctx.region === 'us', eu = ctx.region === 'eu', east = ctx.region === 'kr' || ctx.region === 'jp';
+  for (const L of lines) {
+    if (L.sw >= 1.8) {
+      for (const C of L.clusters) for (const [s0, dir] of [[C.a - 5.5 - (C.sig ? C.cw : 0), -1], [C.b + 5.5 + (C.sig ? C.cw : 0), 1]]) {
+        for (const sd of [1, -1]) {
+          const s = s0 + dir * R() * 3;
+          if (s < 3 || s > L.len - 3) continue;
+          const q = at(L, s);
+          if (sd > 0 ? q.mR : q.mL) continue;
+          const r = R();
+          let kind = null;
+          if (r < (us ? 0.42 : east ? 0.28 : 0.1)) kind = us && R() < 0.3 ? 'hydY' : 'hyd';
+          else if ((us || eu) && r < (us ? 0.72 : 0.4)) kind = us ? 'bin' : 'binG';
+          if (!kind) continue;
+          const e = sd > 0 ? q.eR : q.eL;
+          const p = off(q, sd * (e + (kind[0] === 'b' ? 0.75 : 0.55)));
+          if (onRoad(p[0], p[1], 0.3) || inBld(p[0], p[1])) continue;
+          out.props.push([p[0], p[1], Math.atan2(-sd * q.n[0], -sd * q.n[1]), kind]);
+        }
+      }
+      if (us || eu) for (const sd of [1, -1]) {
+        for (let s = 10 + R() * 15; s < L.len - 8; s += 22 + R() * 18) {
+          if (nearCluster(L, s, 6)) continue;
+          const q = at(L, s);
+          if (sd > 0 ? q.mR : q.mL) continue;
+          const e = sd > 0 ? q.eR : q.eL;
+          const hyd = us && R() < 0.18;
+          const p = off(q, sd * (e + (hyd ? 0.55 : 0.4)));
+          if (onRoad(p[0], p[1], 0.2) || inBld(p[0], p[1])) continue;
+          out.props.push([p[0], p[1], hyd ? Math.atan2(-sd * q.n[0], -sd * q.n[1]) : Math.atan2(q.t[0], q.t[1]), hyd ? 'hyd' : 'sign']);
+        }
+      }
+    }
+    if (L.ramp || L.bridge || L.hw < 2) continue;
+    for (let s = 8 + R() * 30; s < L.len - 4; s += 35 + R() * 45) {
+      const q = at(L, s);
+      const lo = -q.eL + 1.1, hi = q.eR - 1.1;
+      if (hi <= lo) continue;
+      const p = off(q, lo + R() * (hi - lo));
+      if (inBld(p[0], p[1])) continue;
+      out.props.push([p[0], p[1], R() * 6.28, 'man', L.flush ? 0.004 : Y_ROAD + 0.004]);
+    }
+  }
   // 너무 많으면 골고루 덜어내기 (화면이 느려지지 않게)
   const thin = (list, max) => { while (list.length > max) list.splice((R() * list.length) | 0, 1); };
-  thin(out.parked, west ? 2000 : 280); thin(out.trees, west ? 1600 : 900);
+  thin(out.parked, west ? 2000 : 280); thin(out.trees, west ? 1600 : 900); thin(out.props, 2500);
   for (const t of out.trees) { const q = t[3], c = t[4]; rectUV(B.pit, q, c - 0.65, c + 0.65, -0.65, 0.65, 0); t.length = 3; } // 가로수 보호 덮개
   out.onRoad = onRoad;
   /** 그 점에 있는 찻길 (없으면 null) */

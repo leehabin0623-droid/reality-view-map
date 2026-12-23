@@ -73,15 +73,17 @@ export function wallColor(style, seed, colour) {
 export function floorHeight(style, seed) { return FLOOR_H[style] * (0.95 + seed * 0.1); }
 
 /** 외벽 정점 버퍼: 위치, 법선, (벽 위 가로 m, 높이 m), 건물 정보, 벽 정보 */
+const NO_B = [0, -2, 0];
 export class FBuf {
-  constructor() { this.p = []; this.n = []; this.u = []; this.f = []; this.s = []; }
+  constructor() { this.p = []; this.n = []; this.u = []; this.f = []; this.s = []; this.b = []; }
   get empty() { return !this.p.length; }
   // a→b 벽 한 장. ua/ub: 그 끝의 가로 위치(m). F: [종류, 난수, 층높이, 꼭대기], S: [벽 길이, 가게, 색]
-  quad(a, b, y0, y1, nx, nz, ua, ub, F, S) {
+  // Bv: [창 칸 수(0이면 셰이더가 정함), 문 칸(-2 셰이더가 정함, -1 없음), 1층을 올린 높이(m, 현관 계단)]
+  quad(a, b, y0, y1, nx, nz, ua, ub, F, S, Bv = NO_B) {
     const A0 = [a[0], y0, a[1], ua], B0 = [b[0], y0, b[1], ub], B1 = [b[0], y1, b[1], ub], A1 = [a[0], y1, a[1], ua];
     for (const q of [A0, B0, B1, A0, B1, A1]) {
       this.p.push(q[0], q[1], q[2]); this.n.push(nx, 0, nz); this.u.push(q[3], q[1]);
-      this.f.push(F[0], F[1], F[2], F[3]); this.s.push(S[0], S[1], S[2]);
+      this.f.push(F[0], F[1], F[2], F[3]); this.s.push(S[0], S[1], S[2]); this.b.push(Bv[0], Bv[1], Bv[2]);
     }
   }
   geometry() {
@@ -91,6 +93,7 @@ export class FBuf {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     g.setAttribute('aF', new THREE.Float32BufferAttribute(this.f, 4));
     g.setAttribute('aS', new THREE.Float32BufferAttribute(this.s, 3));
+    g.setAttribute('aB', new THREE.Float32BufferAttribute(this.b, 3));
     g.computeBoundingSphere();
     return g;
   }
@@ -121,14 +124,16 @@ export function setFacadeTime(k) {
 const VERT_PARS = /* glsl */`
 attribute vec4 aF;
 attribute vec3 aS;
+attribute vec3 aB;
 flat varying vec4 vF;
 flat varying vec3 vS;
+flat varying vec3 vB;
 flat varying vec3 vWN;
 varying vec2 vM;
 varying vec3 vWP;
 `;
 const VERT_MAIN = /* glsl */`
-vF = aF; vS = aS; vM = uv;
+vF = aF; vS = aS; vB = aB; vM = uv;
 vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWN = normalize(mat3(modelMatrix) * objectNormal);
 `;
@@ -138,6 +143,7 @@ uniform vec3 fSkyH, fSkyZ, fBld, fGnd;
 uniform float fAmb, fLit, fLitP, fShop;
 flat varying vec4 vF;
 flat varying vec3 vS;
+flat varying vec3 vB;
 flat varying vec3 vWN;
 varying vec2 vM;
 varying vec3 vWP;
@@ -269,16 +275,29 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
   bayW *= 0.92 + 0.18 * r2;
 
   // 1층 높이
-  float gh = shop ? 4.5 : st == 3 ? 2.7 : (st == 0 || st == 1) ? max(fhh, 4.4) : fhh;
+  float raise = vB.z; // 현관 계단으로 올린 1층 (뉴욕 주택)
+  float gh = shop ? 4.5 : st == 3 ? 2.7 : (st == 0 || st == 1) ? max(fhh, 4.4) : fhh + raise;
   // 벽 재질
   float wH = 0.0, wR = 0.85;
   vec3 wallC = fWall(mat, vec2(u, y), base, sd, fw, wH, wR);
   // 아래쪽은 땅에 가까워 어둡고, 비 얼룩이 세로로 흘러요
-  wallC *= mix(0.74, 1.0, smoothstep(0.0, 1.8, y)) * (1.0 - 0.09 * fnoise(vec2(u * 0.7, y * 0.06 + sd * 9.0)));
+  wallC *= mix(0.74, 1.0, smoothstep(0.0, 1.3 + 0.9 * fnoise(vec2(u * 0.9, sd * 3.0)), y)) * (1.0 - 0.09 * fnoise(vec2(u * 0.7, y * 0.06 + sd * 9.0)));
+  if (st != 0) {
+    float farK = 1.0 - smoothstep(0.05, 0.4, fw); // 멀면 잔무늬는 빼요
+    // 건물마다 넓게 바랜 곳과 짙은 곳
+    wallC *= 0.9 + 0.16 * fnoise(vec2(u * 0.11, y * 0.09) + sd * 7.0);
+    // 지붕·난간에서 흘러내린 세로 빗물 자국 (위에서 3~9m)
+    float sk = smoothstep(0.5, 0.9, fnoise(vec2(u * 1.7 + sd * 23.0, 0.5)));
+    float drop = 3.0 + 6.0 * fnoise(vec2(u * 0.9, sd * 11.0));
+    float fromTop = 1.0 - smoothstep(0.0, drop, top - y);
+    wallC *= 1.0 - 0.16 * sk * fromTop * (0.6 + 0.4 * fnoise(vec2(u * 6.0, y * 0.5)) * farK);
+    // 군데군데 얼룩 (작은 점)
+    wallC *= 1.0 - 0.06 * smoothstep(0.62, 0.9, fnoise(vec2(u, y) * 2.3 + sd * 5.0)) * farK;
+  }
   fAlb = wallC; fRough = wR; fH = wH;
 
   // 칸 나누기 (벽 길이에 맞춰 창이 잘리지 않게)
-  float nb = max(1.0, floor(L / bayW + 0.5));
+  float nb = vB.x > 0.5 ? vB.x : max(1.0, floor(L / bayW + 0.5));
   float bw = L / nb;
   float bi = clamp(floor(u / bw), 0.0, nb - 1.0);
   float fx = u - bi * bw;
@@ -339,17 +358,20 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
       lit = 1.0; F0w = 0.08; idF = 500.0;
       open = 1.0;
     } else {
-      // 집 1층: 문 하나와 창 (조금 높게)
+      // 집 1층: 문 하나와 창 (조금 높게). 현관 계단이 있으면 그만큼 올려요
       p = vec2(fx, y);
-      float door = floor(fh2(vec2(L * 7.3, sd * 13.0)) * nb);
-      if (bi == door && L > 3.5) {
-        wmin = vec2(bw * 0.5 - 0.55, 0.0); wmax = vec2(bw * 0.5 + 0.55, 2.35);
-        rk = 0.0; rdep = 0.22; rD = 2.0; rH = 2.6; rW = 1.1; rX0 = wmin.x; rY0 = 0.0;
+      float door = vB.y > -1.5 ? vB.y : floor(fh2(vec2(L * 7.3, sd * 13.0)) * nb);
+      if (y < raise) {
+        // 계단 높이 아래: 반지하 벽 (조금 짙게)
+        fAlb *= 0.84;
+      } else if (bi == door && L > 3.5) {
+        wmin = vec2(bw * 0.5 - 0.55, raise); wmax = vec2(bw * 0.5 + 0.55, raise + 2.35);
+        rk = 0.0; rdep = 0.22; rD = 2.0; rH = 2.6; rW = 1.1; rX0 = wmin.x; rY0 = raise;
         lit = 0.0; F0w = 0.02; idF = 700.0;
         open = 2.0; // 문
       } else {
         float ww = bw * winF;
-        wmin = vec2((bw - ww) * 0.5, sill + 0.35); wmax = vec2((bw + ww) * 0.5, min(sill + 0.35 + winH, gh - 0.35));
+        wmin = vec2((bw - ww) * 0.5, sill + 0.35 + raise); wmax = vec2((bw + ww) * 0.5, min(sill + 0.35 + raise + winH, gh - 0.35));
         rk = kind; lit = 0.0; idF = bi;
         open = 1.0;
       }
@@ -434,7 +456,7 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
         if (open > 1.5) {
           // 문: 나무·금속 판
           vec3 dc = mix(vec3(0.22, 0.14, 0.09), vec3(0.12, 0.13, 0.14), r2);
-          float pane = fBox(gl, vec2(wmin.x + 0.2, 1.3), vec2(wmax.x - 0.2, wmax.y - 0.2), fw);
+          float pane = fBox(gl, vec2(wmin.x + 0.2, wmin.y + 1.3), vec2(wmax.x - 0.2, wmax.y - 0.2), fw);
           col = mix(dc, vec3(0.05), pane * 0.6);
           rough = 0.5;
           emitW = vec3(0.0);
@@ -532,6 +554,6 @@ export function facadeMaterial() {
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += fEmit;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectSpecular )\n  radiance *= 1.0 - fGl;\n#endif');
   };
-  m.customProgramCacheKey = () => 'rv-facade-1';
+  m.customProgramCacheKey = () => 'rv-facade-2';
   return m;
 }

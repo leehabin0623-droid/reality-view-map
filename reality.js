@@ -1,16 +1,16 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=16';
-import { decodeTile } from './rv/mvt.js?v=16';
-import { buildTile } from './rv/tile.js?v=16';
-import { Y_ROAD } from './rv/streets.js?v=16';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=16';
-import * as TX from './rv/textures.js?v=16';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=16';
-import { buildLandmarks } from './rv/landmarks.js?v=16';
-import { SignBoard } from './rv/signs.js?v=16';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=16';
+import { Post } from './rv/post.js?v=17';
+import { decodeTile } from './rv/mvt.js?v=17';
+import { buildTile } from './rv/tile.js?v=17';
+import { Y_ROAD } from './rv/streets.js?v=17';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=17';
+import * as TX from './rv/textures.js?v=17';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=17';
+import { buildLandmarks } from './rv/landmarks.js?v=17';
+import { SignBoard } from './rv/signs.js?v=17';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=17';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -403,6 +403,11 @@ function initRenderer() {
     // 유리(창·라이트)와 바퀴·그릴·번호판은 모델에 칠한 정점 색을 써요
     carGlass: new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, metalness: 0.6, roughness: 0.08, clearcoat: 1 }),
     carTire: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }),
+    // 길가 소품(정점 색), 맨홀(찻길 위에 살짝 띄움), 현관 계단, 검은 쇠 난간
+    prop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0.25 }),
+    manhole: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    stoop: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }),
+    iron: new THREE.MeshStandardMaterial({ color: '#151515', roughness: 0.45, metalness: 0.6 }),
   };
 
   M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
@@ -416,7 +421,40 @@ function initRenderer() {
   scene.add(signs.mesh);
   R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
-  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon]);
+  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop, M.iron]);
+  roadWear(M.asphalt); roadWear(M.flush);
+}
+
+// 아스팔트가 12m마다 똑같이 반복되지 않게: 넓게 바랜 곳과 짙은 곳, 군데군데 네모난 보수 자국
+function roadWear(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRW;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvRW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vRW;
+float rwH(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float rwN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rwH(i), rwH(i + vec2(1, 0)), f.x), mix(rwH(i + vec2(0, 1)), rwH(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+{
+  vec2 wp = vRW.xz;
+  diffuseColor.rgb *= 0.88 + 0.22 * (rwN(wp * 0.035) * 0.6 + rwN(wp * 0.12 + 7.0) * 0.4);
+  vec2 cq = wp / 7.0, cell = floor(cq), f = fract(cq);
+  float hc = rwH(cell + 0.37);
+  if (hc < 0.08) {
+    vec2 a = vec2(0.1, 0.1) + 0.3 * vec2(rwH(cell + 3.1), rwH(cell + 5.7));
+    vec2 b = a + vec2(0.25, 0.2) + vec2(0.35, 0.3) * vec2(rwH(cell + 1.3), rwH(cell + 8.9));
+    vec2 w = fwidth(cq) * 0.8 + 1e-4;
+    vec2 k = smoothstep(a - w, a + w, f) * (1.0 - smoothstep(b - w, b + w, f));
+    float inP = k.x * k.y;
+    // 새로 덮은 자리는 더 짙고, 오래된 자리는 밝게 바래 있어요. 가장자리는 실링 자국
+    float edge = inP * (1.0 - smoothstep(0.0, 0.02, min(min(f.x - a.x, b.x - f.x), min(f.y - a.y, b.y - f.y))));
+    diffuseColor.rgb *= mix(1.0, hc < 0.045 ? 0.7 : 1.1, inP) * (1.0 - 0.35 * edge);
+  }
+}`);
+  };
 }
 
 function resize() {
