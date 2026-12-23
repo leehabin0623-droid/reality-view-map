@@ -1,16 +1,16 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=17';
-import { decodeTile } from './rv/mvt.js?v=17';
-import { buildTile } from './rv/tile.js?v=17';
-import { Y_ROAD } from './rv/streets.js?v=17';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=17';
-import * as TX from './rv/textures.js?v=17';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=17';
-import { buildLandmarks } from './rv/landmarks.js?v=17';
-import { SignBoard } from './rv/signs.js?v=17';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=17';
+import { Post } from './rv/post.js?v=18';
+import { decodeTile } from './rv/mvt.js?v=18';
+import { buildTile } from './rv/tile.js?v=18';
+import { Y_ROAD } from './rv/streets.js?v=18';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=18';
+import * as TX from './rv/textures.js?v=18';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=18';
+import { buildLandmarks } from './rv/landmarks.js?v=18';
+import { SignBoard } from './rv/signs.js?v=18';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=18';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -406,8 +406,7 @@ function initRenderer() {
     // 길가 소품(정점 색), 맨홀(찻길 위에 살짝 띄움), 현관 계단, 검은 쇠 난간
     prop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0.25 }),
     manhole: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    stoop: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }),
-    iron: new THREE.MeshStandardMaterial({ color: '#151515', roughness: 0.45, metalness: 0.6 }),
+    stoop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }), // 계단(돌 색)과 검은 난간
   };
 
   M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
@@ -421,7 +420,7 @@ function initRenderer() {
   scene.add(signs.mesh);
   R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
-  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop, M.iron]);
+  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop]);
   roadWear(M.asphalt); roadWear(M.flush);
 }
 
@@ -1089,7 +1088,7 @@ function step(dt) {
 
 /* ---------- 나무·주차 차량 칸: 멀면 빼고, 가까울 때만 그림자 ---------- */
 function updateChunks() {
-  const c = S.cam, far = { tree: Math.max(650, c.dist * 3.5), car: Math.max(320, c.dist * 2) };
+  const c = S.cam, far = { tree: Math.max(650, c.dist * 3.5), car: Math.max(320, c.dist * 2), prop: Math.max(200, c.dist * 1.6) };
   const shadow = S.shadowExt + 120;
   for (const e of S.tiles.values()) for (const k of e.chunks || []) {
     const d = Math.max(0, Math.hypot(k.x - c.x, k.z - c.z) - k.r);

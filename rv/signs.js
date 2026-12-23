@@ -1,7 +1,7 @@
 // 1층 가게 간판: 지도에 있는 실제 가게 이름(OSM)만 써서, 길을 바라보는 건물 벽에 붙여요
 // (없는 가게 이름을 지어내지 않아요. 상표 모양은 흉내 내지 않고 종류별 색만 써요)
 import * as THREE from 'three';
-import { pointInRing, areaOf } from './geom.js?v=17';
+import { pointInRing, areaOf } from './geom.js?v=18';
 
 const KINDS = {
   cafe: ['#2f5d50', 3], fast_food: ['#c8551f', 3], restaurant: ['#a8322d', 2], bar: ['#6a2350', 1], beer: ['#7a4a12', 1],

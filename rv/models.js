@@ -1,7 +1,7 @@
 // 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
 import * as THREE from 'three';
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { carGeoms } from './cars.js?v=17';
+import { carGeoms } from './cars.js?v=18';
 
 const shared = {};
 const mats = {};
@@ -250,8 +250,7 @@ const at = (g, x, y, z) => { g.translate(x, y, z); return g; };
 // 두 점을 잇는 가는 쇠막대 (네모 기둥, 위아래 막지 않음)
 function rod(a, b, t) {
   const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  const g = new THREE.CylinderGeometry(t, t, d.length(), 4, 1, true);
-  g.rotateY(Math.PI / 4);
+  const g = new THREE.CylinderGeometry(t, t, d.length(), 3, 1, true);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
   g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   return g;
@@ -263,14 +262,14 @@ export function propGeoms() {
   const hydrant = (body) => {
     const cap = '#c4c8cc';
     const parts = [
-      at(vcol(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 10), body), 0, 0.04, 0),
-      at(vcol(new THREE.CylinderGeometry(0.115, 0.125, 0.52, 10, 1, true), body), 0, 0.34, 0),
-      at(vcol(new THREE.CylinderGeometry(0.145, 0.145, 0.07, 10), body), 0, 0.635, 0),
-      at(vcol(new THREE.SphereGeometry(0.12, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), body), 0, 0.665, 0),
+      at(vcol(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 8), body), 0, 0.04, 0),
+      at(vcol(new THREE.CylinderGeometry(0.115, 0.125, 0.52, 8, 1, true), body), 0, 0.34, 0),
+      at(vcol(new THREE.CylinderGeometry(0.145, 0.145, 0.07, 8), body), 0, 0.635, 0),
+      at(vcol(new THREE.SphereGeometry(0.12, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), body), 0, 0.665, 0),
       at(vcol(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 5), cap), 0, 0.8, 0)
     ];
-    for (const sx of [-1, 1]) { const n = vcol(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 8), cap); n.rotateZ(Math.PI / 2); parts.push(at(n, sx * 0.15, 0.45, 0)); }
-    const f = vcol(new THREE.CylinderGeometry(0.068, 0.068, 0.1, 8), cap); f.rotateX(Math.PI / 2); parts.push(at(f, 0, 0.47, 0.15));
+    for (const sx of [-1, 1]) { const n = vcol(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 6), cap); n.rotateZ(Math.PI / 2); parts.push(at(n, sx * 0.15, 0.45, 0)); }
+    const f = vcol(new THREE.CylinderGeometry(0.068, 0.068, 0.1, 6), cap); f.rotateX(Math.PI / 2); parts.push(at(f, 0, 0.47, 0.15));
     return mergeGeometries(parts);
   };
   const bin = (body) => mergeGeometries([
@@ -301,33 +300,34 @@ export function propGeoms() {
   return shared.props;
 }
 
-/** 현관 계단(k칸, 한 칸 18cm)과 양옆 검은 쇠 난간. 벽은 z = 0, 계단은 +z 쪽으로 나와요 */
+/** 현관 계단(k칸, 한 칸 18cm)과 양옆 검은 쇠 난간을 한 덩어리로. 벽은 z = 0, 계단은 +z 쪽으로 나와요.
+ *  정점 색: 계단은 흰색(인스턴스 색 = 돌 색), 난간은 검정 */
 export function stoopGeoms(k) {
   shared.stoop = shared.stoop || {};
   if (shared.stoop[k]) return shared.stoop[k];
   const rise = 0.18, tread = 0.28, D0 = 0.9, W = 1.7, h = k * rise, Hr = 0.9;
-  const steps = [];
+  const parts = [];
   for (let j = 0; j < k; j++) {
     const hh = h - j * rise, d = D0 + j * tread;
-    const b = new THREE.BoxGeometry(W, hh, d); b.deleteAttribute('uv'); b.translate(0, hh / 2, d / 2); steps.push(b);
+    parts.push(at(vcol(new THREE.BoxGeometry(W, hh, d), '#ffffff'), 0, hh / 2, d / 2));
   }
   const rail = [];
   const zEnd = k > 1 ? D0 + (k - 1.5) * tread : D0;
   const yRail = (z) => (z <= D0 || k < 2 ? h + Hr : h + Hr - ((z - D0) / (zEnd - D0)) * (h - rise));
   for (const sx of [-1, 1]) {
     const x = sx * (W / 2 - 0.05);
-    rail.push(rod([x, h + Hr, 0.03], [x, h + Hr, D0], 0.024));
-    if (k > 1) rail.push(rod([x, h + Hr, D0], [x, rise + Hr, zEnd], 0.024));
-    rail.push(rod([x, h, D0], [x, h + Hr + 0.04, D0], 0.032));
-    rail.push(rod([x, rise, zEnd], [x, rise + Hr + 0.06, zEnd], 0.036));
-    for (let z = 0.18; z < D0 - 0.08; z += 0.15) rail.push(rod([x, h, z], [x, h + Hr, z], 0.011));
-    for (let j = 1; j < k; j++) for (const f of [0.3, 0.75]) {
-      const z = D0 + (j - 1 + f) * tread;
+    rail.push(rod([x, h + Hr, 0.03], [x, h + Hr, D0], 0.026));
+    if (k > 1) rail.push(rod([x, h + Hr, D0], [x, rise + Hr, zEnd], 0.026));
+    rail.push(rod([x, h, D0], [x, h + Hr + 0.04, D0], 0.034));
+    rail.push(rod([x, rise, zEnd], [x, rise + Hr + 0.06, zEnd], 0.038));
+    for (let z = 0.22; z < D0 - 0.1; z += 0.2) rail.push(rod([x, h, z], [x, h + Hr, z], 0.013));
+    for (let j = 1; j < k; j++) {
+      const z = D0 + (j - 0.5) * tread;
       if (z > zEnd - 0.05) continue;
-      rail.push(rod([x, h - j * rise, z], [x, yRail(z), z], 0.011));
+      rail.push(rod([x, h - j * rise, z], [x, yRail(z), z], 0.013));
     }
   }
-  for (const g of rail) g.deleteAttribute('uv');
-  shared.stoop[k] = { steps: mergeGeometries(steps), rail: mergeGeometries(rail) };
+  for (const g of rail) parts.push(vcol(g, '#0d0d0d'));
+  shared.stoop[k] = mergeGeometries(parts);
   return shared.stoop[k];
 }

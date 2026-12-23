@@ -1,13 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=17';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=17';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=17';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=17';
-import { carTypeOf } from './cars.js?v=17';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=17';
-import { buildStreets, Y_ROAD } from './streets.js?v=17';
-import { placeSigns } from './signs.js?v=17';
+import { polygons, clipLine, clipRing } from './mvt.js?v=18';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=18';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=18';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=18';
+import { carTypeOf } from './cars.js?v=18';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=18';
+import { buildStreets, Y_ROAD } from './streets.js?v=18';
+import { placeSigns } from './signs.js?v=18';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -348,7 +348,8 @@ export function buildTile(data, tz, tx, ty, O, M) {
     if (west && r.bottom < 1 && r.top >= 6 && (r.style === ST.BRICK || r.style === ST.STUCCO || r.style === ST.STONE)) {
       const ring = r.rings[0], sg = Math.sign(areaOf(ring)) || 1, flat = r.clipped && r.clipped[0];
       const RS = rng((Math.floor(r.seed * 1e9) ^ 0x2545f491) >>> 0);
-      let want = O.region === 'us' ? [3, 4, 5, 5, 6, 7][(RS() * 6) | 0] : [0, 1, 2, 3][(RS() * 4) | 0];
+      const KS = [7, 5, 3, 2, 0]; // 계단 수는 몇 가지로만 (그리는 횟수를 줄여요)
+      let want = O.region === 'us' ? [3, 5, 5, 7][(RS() * 4) | 0] : [0, 2, 3][(RS() * 3) | 0];
       const doors = new Map(), found = [];
       for (let i = 0; i < ring.length && want > 0; i++) {
         if (shops && shops.has(i)) continue;
@@ -370,7 +371,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
         const px = a[0] + dx * t, pz = a[1] + dz * t;
         // 계단 끝이 찻길이나 다른 건물에 닿지 않을 만큼만
         const ok = (k) => { const d = 0.9 + k * 0.28; return !st.onRoad(px + nx * (d + 0.5), pz + nz * (d + 0.5), 0.1) && !inBld(px + nx * d, pz + nz * d); };
-        while (want > 0 && !ok(want)) want--;
+        while (want > 0 && !ok(want)) want = KS[KS.indexOf(want) + 1];
         doors.set(i, [nb, bay]);
         found.push([px, pz, nx, nz]);
       }
@@ -461,9 +462,9 @@ export function buildTile(data, tz, tx, ty, O, M) {
   };
   // 많은 것(나무·주차 차량)은 약 500m 칸으로 나눠서, 멀리 있는 칸은 화면에서 빼요
   const CH = 480;
-  const byChunk = (list, xz) => {
+  const byChunk = (list, xz, size = CH) => {
     const m = new Map();
-    list.forEach((it) => { const [x, z] = xz(it); const k = Math.floor(x / CH) + ',' + Math.floor(z / CH); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
+    list.forEach((it) => { const [x, z] = xz(it); const k = Math.floor(x / size) + ',' + Math.floor(z / size); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
     return [...m.values()];
   };
   // 나무: 가지 친 나무 모양 여러 가지 + 늘푸른나무. 잎 색은 오늘 계절대로 (O.season)
@@ -582,7 +583,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     for (const it of st.props) { let l = kinds.get(it[3]); if (!l) kinds.set(it[3], (l = [])); l.push(it); }
     const setP = ([x, z, yaw, , y], o) => o.compose(v.set(x, y || 0, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
     for (const [k, all] of kinds) {
-      for (const list of byChunk(all, (it) => it)) inst(pg[k], k === 'man' ? M.manhole : M.prop, list, setP, { cast: k !== 'man', kind: 'car' });
+      for (const list of byChunk(all, (it) => it, 240)) inst(pg[k], k === 'man' ? M.manhole : M.prop, list, setP, { cast: k !== 'man', kind: 'prop' });
     }
   }
   // 현관 계단과 난간
@@ -592,10 +593,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     const setS = ([x, z, yaw], o) => o.compose(v.set(x, 0, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
     for (const [k, all] of byK) {
       const g = stoopGeoms(k);
-      for (const list of byChunk(all, (it) => it)) {
-        inst(g.steps, M.stoop, list, setS, { colors: ([, , , , c], o) => o.set(STOOP_COLORS[c]), kind: 'car' });
-        inst(g.rail, M.iron, list, setS, { kind: 'car' });
-      }
+      for (const list of byChunk(all, (it) => it, 240)) inst(g, M.stoop, list, setS, { colors: ([, , , , c], o) => o.set(STOOP_COLORS[c]), kind: 'prop' });
     }
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
