@@ -1,11 +1,12 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=12';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=12';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=12';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=12';
-import { buildStreets, Y_ROAD } from './streets.js?v=12';
-import { placeSigns } from './signs.js?v=12';
+import { polygons, clipLine, clipRing } from './mvt.js?v=14';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=14';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=14';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=14';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=14';
+import { buildStreets, Y_ROAD } from './streets.js?v=14';
+import { placeSigns } from './signs.js?v=14';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -38,13 +39,7 @@ function triangulate(buf, rings, y, s, col) {
   }
 }
 
-const FACADE_PAL = [
-  ['#ffffff', '#e6edf3', '#d5dee6', '#f0f2f4'],
-  ['#ffffff', '#f6f1e7', '#eef2f5', '#f4ece2'],
-  ['#ffffff', '#efe3d2', '#d8d3cb', '#c9a48c', '#b98b76', '#e3dfd7']
-].map((l) => l.map((c) => new THREE.Color(c)));
 const ROOF_PAL = ['#9d9e9c', '#8a8c8e', '#a9a49a', '#7f8a86', '#b0aeaa'].map((c) => new THREE.Color(c));
-const WHITE = new THREE.Color('#ffffff');
 const PARK_COLORS = ['#e9eaec', '#1c1e21', '#9aa0a6', '#c5c9cd', '#2f3d52', '#6d1f22', '#f4f4f2', '#3c4a3b', '#857a6a', '#20242a'];
 let _bg = null;
 const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작은 불빛이라 8면이면 충분
@@ -61,7 +56,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
   const R = rng(seed);
 
   const B = {
-    walls: [new Buf(true), new Buf(true), new Buf(true)], roofs: new Buf(true), shop: new Buf(true), mech: new Buf(true), pad: new Buf(),
+    fac: new FBuf(), roofs: new Buf(true), mech: new Buf(true), pad: new Buf(),
     asphalt: new Buf(), flush: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), whiteFlush: new Buf(), yellow: new Buf(), blue: new Buf(),
     curb: new Buf(), curbTop: new Buf(), tactile: new Buf(), pit: new Buf(),
     grass: new Buf(), wood: new Buf(), sand: new Buf(), pitch: new Buf(), track: new Buf(), water: new Buf(), rail: new Buf(), plaza: new Buf()
@@ -129,6 +124,34 @@ export function buildTile(data, tz, tx, ty, O, M) {
       }
     });
   };
+  // 건물 외벽 (facade.js 셰이더용): 벽마다 길이·가로 위치(m)·가게 여부를 넣어요
+  const fwalls = (fb, rings, flats, y0, y1, F, cp, shops) => {
+    rings.forEach((r, ri) => {
+      const flat = flats && flats[ri];
+      const s = Math.sign(areaOf(r)) || 1;
+      const hole = ri > 0;
+      for (let i = 0; i < r.length; i++) {
+        const j = (i + 1) % r.length;
+        if (flat) {
+          const pa = [flat[i * 2], flat[i * 2 + 1]], pb = [flat[j * 2], flat[j * 2 + 1]];
+          if ((pa[0] <= 0 && pb[0] <= 0) || (pa[0] >= E && pb[0] >= E) || (pa[1] <= 0 && pb[1] <= 0) || (pa[1] >= E && pb[1] >= E)) continue;
+        }
+        let a = r[i], b = r[j];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) continue;
+        let nx = s > 0 ? dz : -dz, nz = s > 0 ? -dx : dx;
+        if (hole) { nx = -nx; nz = -nz; }
+        nx /= len; nz /= len;
+        // 가로 위치는 바깥에서 볼 때 오른쪽으로 커져요 (셰이더의 T = (nz, -nx))
+        const fwd = dx * nz - dz * nx >= 0;
+        let ua = fwd ? 0 : len, ub = fwd ? len : 0;
+        if (nx * -dz + nz * dx < 0) { const t = a; a = b; b = t; const tu = ua; ua = ub; ub = tu; }
+        const shop = !hole && shops && shops.has(i) ? 1 : 0;
+        fb.quad(a, b, y0, y1, nx, nz, ua, ub, F, [len, shop, cp]);
+      }
+    });
+  };
   // 상자(옥상 설비·첨탑)
   const box = (buf, cx, cz, w, d, y0, y1, ang, col) => {
     const c = Math.cos(ang), s2 = Math.sin(ang);
@@ -137,6 +160,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     buf.triUp(P[0], P[1], P[2], y1, 6, col); buf.triUp(P[0], P[2], P[3], y1, 6, col);
   };
   const beacons = [];
+  const recs = [];
   const MECH = new THREE.Color('#b9bbbd'), MECH2 = new THREE.Color('#8f9499'), STEEL = new THREE.Color('#d8dde2');
   for (const f of data.building || []) {
     if (f.type !== 3 || f.props.hide_3d) continue;
@@ -155,30 +179,31 @@ export function buildTile(data, tz, tx, ty, O, M) {
       const area = Math.abs(areaOf(rings[0]));
       const c0 = rings[0][0];
       const h = hash(`${c0[0].toFixed(1)},${c0[1].toFixed(1)}`);
-      const type = top > 32 ? (h % 4 === 0 ? 1 : 0) : top > 13 ? (h % 3 === 0 ? 2 : 1) : (h % 5 === 0 ? 1 : 2);
-      const pal = FACADE_PAL[type];
-      let col = pal[h % pal.length];
-      if (f.props.colour) { try { col = new THREE.Color(f.props.colour).lerp(WHITE, 0.35); } catch (e) { /* 무시 */ } }
-      const vOff = (h % 7) * 0.13;
-      const per0 = (h % 5) * 1.3;
-      // 1층 상가 (낮은 상가 건물·중층 건물의 길가 쪽)
-      const shop = bottom === 0 && top >= 7 && top <= 120 && type !== 0 ? 4.5 : bottom === 0 && top > 32 && area > 400 ? 6 : 0;
-      if (shop) walls(B.shop, rings, clipped, 0, shop, WHITE, per0, 0, true);
+      // 길쭉한 판상형인지 (아파트)
+      let longest = 0;
+      for (let i = 0; i < rings[0].length; i++) { const a = rings[0][i], b = rings[0][(i + 1) % rings[0].length]; longest = Math.max(longest, Math.hypot(b[0] - a[0], b[1] - a[1])); }
+      const slab = area > 250 && (longest * longest) / area > 2.6;
+      const style = pickStyle(O.region || 'other', top, area, slab, (h % 1000) / 1000);
+      const seed = ((h >>> 10) % 1000) / 1000;
+      const fh = floorHeight(style, seed);
+      const cp = wallColor(style, seed, f.props.colour);
       // 고층은 위쪽을 살짝 들여쌓기
       const setback = top > 70 && area > 500 && area < 12000;
       const yA = setback ? top * 0.78 : top;
-      walls(B.walls[type], rings, clipped, Math.max(bottom, shop), yA, col, per0, vOff, false);
+      const bRec = { ring: rings[0], top, bottom, shop: null };
+      const rec = { rings, clipped, bottom, top, yA, setback, inner: null, style, seed, fh, cp, b: bRec };
+      recs.push(rec);
       const roofCol = ROOF_PAL[(h >>> 3) % ROOF_PAL.length];
       let roofRing = rings[0], roofTop = top;
       if (setback) {
         const k = 0.86;
         const inner = rings.map((r) => r.map((p) => [cx + (p[0] - cx) * k, cz + (p[1] - cz) * k]));
-        walls(B.walls[type], inner, null, yA, top, col, per0, vOff, false);
+        rec.inner = inner;
         triangulate(B.roofs, rings, yA, 12, roofCol); // 아래층 지붕(테라스)
         triangulate(B.roofs, inner, top, 12, roofCol);
         roofRing = inner[0];
       } else triangulate(B.roofs, rings, top, 12, roofCol);
-      blds.push({ ring: rings[0], top, bottom });
+      blds.push(bRec);
 
       // 옥상 디테일
       if (top >= 12 && area > 120) {
@@ -289,6 +314,32 @@ export function buildTile(data, tz, tx, ty, O, M) {
   }
   const signs = placeSigns(pois, (x, z) => bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG)) || [], st.onRoad);
 
+  /* 외벽: 1층 가게는 실제 가게(간판)가 있는 벽과 큰길을 보는 벽에만 */
+  const COMM = O.region === 'kr' || O.region === 'jp' ? new Set(['trunk', 'primary', 'secondary', 'tertiary']) : new Set(['primary', 'secondary']);
+  for (const r of recs) {
+    const b = r.b;
+    let shops = b.shop;
+    if (r.bottom < 1 && r.top >= 6 && r.style !== ST.VILLA && r.style !== ST.APT) {
+      const ring = r.rings[0], sg = Math.sign(areaOf(ring)) || 1;
+      for (let i = 0; i < ring.length; i++) {
+        if (shops && shops.has(i)) continue;
+        const a = ring[i], c = ring[(i + 1) % ring.length];
+        const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz);
+        if (len < 4) continue;
+        const nx = (sg > 0 ? dz : -dz) / len, nz = (sg > 0 ? -dx : dx) / len;
+        const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2;
+        for (const k of [3, 6, 10, 14]) {
+          const L = st.roadAt(mx + nx * k, mz + nz * k, 0.3);
+          if (!L) continue;
+          if (COMM.has(L.cls) || (r.style === ST.SHOP && L.cls === 'minor')) { if (!shops) shops = b.shop = new Set(); shops.add(i); }
+          break;
+        }
+      }
+    }
+    fwalls(B.fac, r.rings, r.clipped, r.bottom, r.yA, [r.style, r.seed, r.fh, r.yA], r.cp, shops);
+    if (r.inner) fwalls(B.fac, r.inner, null, r.yA, r.top, [r.style, r.seed, r.fh, r.top], r.cp, null);
+  }
+
   /* 랜드마크 이름 표지 */
   const labels = [];
   const POI = { attraction: 1, museum: 1, castle: 1, monument: 1, stadium: 1, theatre: 2, art_gallery: 2, college: 2, library: 3, lodging: 3, hospital: 3, town_hall: 4, grocery: 2 };
@@ -335,9 +386,8 @@ export function buildTile(data, tz, tx, ty, O, M) {
     group.add(mesh);
     return mesh;
   };
-  B.walls.forEach((b, i) => add(b, M.facade[i], { cast: true }));
+  add(B.fac, M.fac, { cast: true });
   add(B.roofs, M.roof, { cast: true });
-  add(B.shop, M.shop, { cast: false });
   add(B.mech, M.mech, { cast: true });
   add(B.pad, M.pad);
   if (beacons.length) {

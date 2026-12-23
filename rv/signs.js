@@ -1,7 +1,7 @@
 // 1층 가게 간판: 지도에 있는 실제 가게 이름(OSM)만 써서, 길을 바라보는 건물 벽에 붙여요
 // (없는 가게 이름을 지어내지 않아요. 상표 모양은 흉내 내지 않고 종류별 색만 써요)
 import * as THREE from 'three';
-import { pointInRing, areaOf } from './geom.js?v=12';
+import { pointInRing, areaOf } from './geom.js?v=14';
 
 const KINDS = {
   cafe: ['#2f5d50', 3], fast_food: ['#c8551f', 3], restaurant: ['#a8322d', 2], bar: ['#6a2350', 1], beer: ['#7a4a12', 1],
@@ -52,7 +52,7 @@ export function placeSigns(pois, bldsAt, onRoad, max = 1200) {
       let road = 0;
       for (const k of [2.5, 5, 8, 12, 16]) if (onRoad(mx + nx * k, mz + nz * k, 0.3)) { road = k; break; }
       if (!road) continue;
-      out.push({ a, c, len, nx, nz, ux: dx / len, uz: dz / len, road, used: [[], [], []], b });
+      out.push({ a, c, i, len, nx, nz, ux: dx / len, uz: dz / len, road, used: [[], [], []], b });
     }
     edgeCache.set(b, out);
     return out;
@@ -119,6 +119,9 @@ export function placeSigns(pois, bldsAt, onRoad, max = 1200) {
       if (c >= 0 && !used.some(([a, z]) => c + w / 2 + 0.25 > a && c - w / 2 - 0.25 < z)) { at = c; used.push([c - w / 2, c + w / 2]); break; }
     }
     if (at < 0) continue;
+    // 이 벽 1층은 가게로 그려요 (facade.js)
+    if (!b.shop) b.shop = new Set();
+    b.shop.add(e.i);
     placed.push({
       name, color: q.color, px, w, y: yOf(floor),
       x: e.a[0] + e.ux * at + e.nx * 0.12, z: e.a[1] + e.uz * at + e.nz * 0.12, nx: e.nx, nz: e.nz,

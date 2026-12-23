@@ -42,7 +42,7 @@ function lotte(M) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx); geo.computeVertexNormals();
   const glass = mat('lotteGlass', () => {
-    const m = M.facade[0].clone(); m.vertexColors = false; m.color = new THREE.Color('#e4edf4'); m.metalness = 0.65; m.roughness = 0.15; return m;
+    return M.lmGlass;
   });
   g.add(mesh(geo, glass));
   // 꼭대기 격자 (랜턴)

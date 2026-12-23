@@ -99,9 +99,9 @@ const gradeFS = /* glsl */`
 
 const LOOKS = {
   // 낮 거리: 그늘을 살리고 하늘을 눌러서 사진처럼
-  day: { exposure: 1.0, key: 0.34, auto: 0.55, holds: 0.32, lifts: 0.3, white: 4.0, contrast: 1.22, pivot: 0.42, saturation: 1.06, balance: [1.02, 1.0, 0.97], haze: 0.15, bloom: [0.07, 0.7, 0.0] },
-  sunset: { exposure: 1.0, key: 0.26, auto: 0.5, holds: 0.36, lifts: 0.28, white: 3.2, contrast: 1.2, pivot: 0.42, saturation: 1.08, balance: [1.04, 1.0, 0.94], haze: 0.05, bloom: [0.14, 0.7, 0.25] },
-  night: { exposure: 1.0, key: 0.16, auto: 0.45, holds: 0.4, lifts: 0.22, white: 3.0, contrast: 1.16, pivot: 0.4, saturation: 1.04, balance: [1.0, 1.0, 1.02], haze: 0.0, bloom: [0.55, 0.5, 0.55] }
+  day: { exposure: 1.0, key: 0.34, auto: 0.55, holds: 0.32, lifts: 0.3, white: 4.0, contrast: 1.22, pivot: 0.42, saturation: 1.06, balance: [1.02, 1.0, 0.97], haze: 0.15, bloom: [0.02, 0.7, 0.0] },
+  sunset: { exposure: 1.0, key: 0.26, auto: 0.5, holds: 0.36, lifts: 0.28, white: 3.2, contrast: 1.2, pivot: 0.42, saturation: 1.08, balance: [1.04, 1.0, 0.94], haze: 0.05, bloom: [0.08, 0.7, 0.3] },
+  night: { exposure: 1.0, key: 0.16, auto: 0.45, holds: 0.4, lifts: 0.22, white: 3.0, contrast: 1.16, pivot: 0.4, saturation: 1.04, balance: [1.0, 1.0, 1.02], haze: 0.0, bloom: [0.3, 0.5, 0.6] }
 };
 
 function hdrTarget(w, h, opt = {}) {

@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=12';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=14';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -478,5 +478,7 @@ export function buildStreets(lines, B, ctx) {
   thin(out.parked, 280); thin(out.trees, 900);
   for (const t of out.trees) { const q = t[3], c = t[4]; rectUV(B.pit, q, c - 0.65, c + 0.65, -0.65, 0.65, 0); t.length = 3; } // 가로수 보호 덮개
   out.onRoad = onRoad;
+  /** 그 점에 있는 찻길 (없으면 null) */
+  out.roadAt = (x, z, pad) => { let hit = null; visit(x, z, x, z, (e) => { if (inside(e, x, z, pad)) { hit = e.L; return true; } return false; }); return hit; };
   return out;
 }

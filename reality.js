@@ -1,15 +1,16 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=13';
-import { decodeTile } from './rv/mvt.js?v=12';
-import { buildTile } from './rv/tile.js?v=12';
-import { Y_ROAD } from './rv/streets.js?v=12';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=12';
-import * as TX from './rv/textures.js?v=12';
-import { makeCar, makePerson } from './rv/models.js?v=12';
-import { buildLandmarks } from './rv/landmarks.js?v=12';
-import { SignBoard } from './rv/signs.js?v=12';
+import { Post } from './rv/post.js?v=14';
+import { decodeTile } from './rv/mvt.js?v=14';
+import { buildTile } from './rv/tile.js?v=14';
+import { Y_ROAD } from './rv/streets.js?v=14';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=14';
+import * as TX from './rv/textures.js?v=14';
+import { makeCar, makePerson } from './rv/models.js?v=14';
+import { buildLandmarks } from './rv/landmarks.js?v=14';
+import { SignBoard } from './rv/signs.js?v=14';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=14';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -37,7 +38,7 @@ function defaultTime() { const h = new Date().getHours(); return h >= 6 && h < 1
 
 // post: 후처리(주변광 가림·색 보정) 사용, msaa: 계단 현상 줄이기, ao: 1 반 해상도 / 2 원래 해상도
 const QUALITY = {
-  high: { label: '고화질', ratio: 1.5, shadow: 2048, post: true, msaa: 4, ao: 2 },
+  high: { label: '고화질', ratio: 1.5, shadow: 2048, post: true, msaa: 4, ao: 1 },
   mid: { label: '보통', ratio: 1.25, shadow: 1024, post: true, msaa: 0, ao: 1 },
   low: { label: '절약', ratio: 1, shadow: 0, post: false, msaa: 0, ao: 0 }
 };
@@ -113,7 +114,12 @@ function buildUI() {
 
   $('rvx-back').onclick = close;
   $('rvx-time').onclick = () => setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
-  $('rvx-q').onclick = () => { const k = Object.keys(QUALITY); setQuality(k[(k.indexOf(S.quality) + 1) % k.length]); };
+  $('rvx-q').onclick = () => {
+    const k = Object.keys(QUALITY);
+    S.qUser = true;
+    try { localStorage.setItem('rv-quality-user', '1'); } catch (e) { /* 무시 */ }
+    setQuality(k[(k.indexOf(S.quality) + 1) % k.length]);
+  };
   $('rvx-view').onclick = () => {
     const v = S.cam.dist > 60 ? VIEWS.street : VIEWS.sky;
     flyTo({ dist: v.dist, pitch: v.pitch });
@@ -352,12 +358,11 @@ function initRenderer() {
   const asphaltTex = TX.asphalt();
   const lampMat = (hex) => new THREE.MeshBasicMaterial({ color: hex });
   const M = {
-    facade: [0, 1, 2].map((i) => new THREE.MeshStandardMaterial({
-      map: TX.facade(i), emissiveMap: TX.facade(i, true), emissive: '#ffffff', emissiveIntensity: 0, vertexColors: true,
-      roughness: i === 0 ? 0.22 : 0.85, metalness: i === 0 ? 0.55 : 0.04
-    })),
+    // 건물 외벽: 창·재질·창 안쪽 방을 셰이더가 직접 그려요 (rv/facade.js)
+    fac: facadeMaterial(),
+    // 랜드마크 유리 (롯데월드타워 등)
+    lmGlass: new THREE.MeshStandardMaterial({ map: TX.facade(0), emissiveMap: TX.facade(0, true), emissive: '#ffffff', emissiveIntensity: 0, color: '#e4edf4', roughness: 0.15, metalness: 0.65 }),
     roof: new THREE.MeshStandardMaterial({ map: TX.roof(), vertexColors: true, roughness: 0.92 }),
-    shop: new THREE.MeshStandardMaterial({ map: TX.shopfront(), emissiveMap: TX.shopfront(true), emissive: '#ffffff', emissiveIntensity: 0, vertexColors: true, roughness: 0.5, metalness: 0.1 }),
     mech: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2 }),
     pad: new THREE.MeshStandardMaterial({ color: '#3d4a46', roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     beacon: new THREE.MeshStandardMaterial({ color: '#7a0000', emissive: '#ff2020', emissiveIntensity: 0.6 }),
@@ -406,7 +411,7 @@ function initRenderer() {
   scene.add(signs.mesh);
   R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
-  R.bldMats = new Set([...M.facade, M.roof, M.shop, M.mech, M.pad, M.beacon]);
+  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon]);
 }
 
 function resize() {
@@ -466,9 +471,9 @@ function setTime(k) {
   hemi.intensity = T.hemi;
   hemi.color.set(k === 'night' ? '#4a5a8a' : k === 'sunset' ? '#f2c7a6' : '#dfe9f5');
   hemi.groundColor.set(k === 'night' ? '#2b2a30' : '#6b6153');
-  M.facade.forEach((m) => (m.emissiveIntensity = night >= 1 ? 0.8 : night * 0.3));
+  setFacadeTime(k);
+  M.lmGlass.emissiveIntensity = night >= 1 ? 0.8 : night * 0.3;
   M.lamp.emissiveIntensity = night >= 1 ? 4 : 0;
-  M.shop.emissiveIntensity = night >= 1 ? 0.85 : night * 0.5;
   M.beacon.emissiveIntensity = night >= 1 ? 5 : 0.3;
   R.signs.mat.emissiveIntensity = signGlow();
   for (const l of S.lms || []) if (l.group.userData.glow) l.group.userData.glow.emissiveIntensity = night >= 1 ? 1.2 : 0;
@@ -730,12 +735,13 @@ async function open(sel) {
   if (!document.getElementById('rvx')) buildUI();
   if (!R) {
     initRenderer();
-    try { const q = localStorage.getItem('rv-quality'); if (q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
+    try { const q = localStorage.getItem('rv-quality'); if (q && QUALITY[q]) S.quality = q; S.qUser = localStorage.getItem('rv-quality-user') === '1'; } catch (e) { /* 무시 */ }
   }
   session.id++;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
   S.O = makeOrigin(sel.lngLat);
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
+  S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
   S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
   S.lms = buildLandmarks(toLocal, R.M);
@@ -913,10 +919,29 @@ function updateCamera(dt) {
 function loop(now) {
   if (!S.open) return;
   S.raf = requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (now - S.last) / 1000 || 0.016);
+  const ms = now - S.last;
+  const dt = Math.min(0.1, ms / 1000 || 0.016);
   S.last = now;
   step(dt);
   render();
+  watchSpeed(ms);
+}
+
+// 화면이 계속 느리면(초당 약 26장 미만) 화질을 한 단계 낮춰요. 직접 고른 화질은 그대로 둬요.
+const SPEED = { buf: [], skip: 0 };
+function watchSpeed(ms) {
+  if (S.qUser || S.quality === 'low') return;
+  if (S.anim || !$('rvx-load').hidden || !(ms > 0) || ms > 250) { SPEED.buf.length = 0; return; } // 탭이 가려졌거나 멈췄던 프레임은 빼요
+  if (SPEED.skip > 0) { SPEED.skip--; return; }
+  SPEED.buf.push(ms);
+  if (SPEED.buf.length < 150) return;
+  const a = SPEED.buf.slice().sort((x, y) => x - y);
+  SPEED.buf.length = 0;
+  if (a[a.length >> 1] < 38) return;
+  const k = Object.keys(QUALITY);
+  setQuality(k[k.indexOf(S.quality) + 1]);
+  SPEED.skip = 120;
+  toast(`화면이 느려서 화질을 '${QUALITY[S.quality].label}'으로 낮췄어요`, 3500);
 }
 
 function step(dt) {
