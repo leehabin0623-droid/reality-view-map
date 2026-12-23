@@ -1,10 +1,7 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from './vendor/three/addons/postprocessing/OutputPass.js';
+import { Post } from './rv/post.js?v=13';
 import { decodeTile } from './rv/mvt.js?v=12';
 import { buildTile } from './rv/tile.js?v=12';
 import { Y_ROAD } from './rv/streets.js?v=12';
@@ -31,17 +28,18 @@ const isLeftHand = ([lng, lat]) => LEFT_HAND.some(([a, b, c, d]) => lng >= a && 
 
 /* ---------- 시간대 ---------- */
 const TIMES = {
-  day: { label: '낮', elev: 55, az: 160, turb: 5, ray: 1.3, mie: 0.004, g: 0.8, exp: 0.85, sun: 7, sunColor: '#fff1dd', hemi: 0.6, env: 0.12, fog: '#c7d3de', night: 0 },
-  sunset: { label: '노을', elev: 6, az: 250, turb: 8, ray: 2.8, mie: 0.012, g: 0.92, exp: 0.62, sun: 4, sunColor: '#ffb27a', hemi: 0.45, env: 0.1, fog: '#d7a98d', night: 0.35 },
-  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.95, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.75, env: 0.3, fog: '#0b1224', night: 1 }
+  day: { label: '낮', elev: 55, az: 160, turb: 5, ray: 1.3, mie: 0.004, g: 0.8, exp: 0.85, sun: 7, sunColor: '#fff1dd', hemi: 0.6, env: 0.12, fog: '#c7d3de', night: 0, cloud: [0.42, 0.55, 0.00016] },
+  sunset: { label: '노을', elev: 6, az: 250, turb: 8, ray: 2.8, mie: 0.012, g: 0.92, exp: 0.62, sun: 4, sunColor: '#ffb27a', hemi: 0.45, env: 0.1, fog: '#d7a98d', night: 0.35, cloud: [0.5, 0.5, 0.00014] },
+  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.95, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.75, env: 0.3, fog: '#0b1224', night: 1, cloud: [0.3, 0.4, 0.00016] }
 };
 const TIME_ORDER = ['day', 'sunset', 'night'];
 function defaultTime() { const h = new Date().getHours(); return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'sunset' : 'night'; }
 
+// post: 후처리(주변광 가림·색 보정) 사용, msaa: 계단 현상 줄이기, ao: 1 반 해상도 / 2 원래 해상도
 const QUALITY = {
-  high: { label: '고화질', ratio: 2, shadow: 2048, bloom: true },
-  mid: { label: '보통', ratio: 1.5, shadow: 1024, bloom: true },
-  low: { label: '절약', ratio: 1, shadow: 0, bloom: false }
+  high: { label: '고화질', ratio: 1.5, shadow: 2048, post: true, msaa: 4, ao: 2 },
+  mid: { label: '보통', ratio: 1.25, shadow: 1024, post: true, msaa: 0, ao: 1 },
+  low: { label: '절약', ratio: 1, shadow: 0, post: false, msaa: 0, ao: 0 }
 };
 const VIEWS = {
   street: { label: '거리 시점', dist: 9, pitch: 0.12 },
@@ -339,6 +337,10 @@ function initRenderer() {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, depthWrite: false }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.renderOrder = -10;
   scene.add(ground);
+  // 바닥은 깊이를 안 쓰고 그리니, 마지막에 깊이만 한 번 적어 둬요 (주변광 가림이 바닥과 벽이 만나는 곳을 알 수 있게)
+  const groundDepth = new THREE.Mesh(ground.geometry, new THREE.MeshBasicMaterial({ colorWrite: false }));
+  groundDepth.rotation.x = -Math.PI / 2; groundDepth.renderOrder = 50;
+  scene.add(groundDepth);
 
   // 밤 가로등 불빛 (가까운 가로등에만)
   const lampLights = [];
@@ -402,7 +404,7 @@ function initRenderer() {
   // 가게 간판 (카메라 근처 실제 가게 이름)
   const signs = new SignBoard();
   scene.add(signs.mesh);
-  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, composer: null, bloom: null, envRT: null };
+  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
   R.bldMats = new Set([...M.facade, M.roof, M.shop, M.mech, M.pad, M.beacon]);
 }
@@ -414,7 +416,7 @@ function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.ratio));
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  if (R.composer) { R.composer.setPixelRatio(renderer.getPixelRatio()); R.composer.setSize(w, h); }
+  if (R.post) R.post.setSize(w, h, renderer.getPixelRatio());
   if (S.real) S.real.resize();
 }
 
@@ -431,25 +433,13 @@ function setQuality(k) {
   }
   R.scene.traverse((o) => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => (m.needsUpdate = true)); } });
   if (S.real) S.real.setQuality(k);
-  resize();
-  updateBloom();
-  syncButtons();
-}
-
-function updateBloom() {
-  const want = QUALITY[S.quality].bloom && TIMES[S.timeKey].night > 0.3;
-  if (want && !R.composer) {
-    const c = new EffectComposer(R.renderer);
-    c.addPass(new RenderPass(R.scene, R.camera));
-    R.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.5, 0.82);
-    c.addPass(R.bloom);
-    c.addPass(new OutputPass());
-    R.composer = c;
-    resize();
-  } else if (!want && R.composer) {
-    R.composer.dispose(); R.composer = null; R.bloom = null;
+  if (R.post) { R.post.dispose(); R.post = null; }
+  if (q.post) {
+    R.post = new Post(renderer, R.scene, R.camera, q);
+    R.post.setLook(S.timeKey);
   }
-  if (R.bloom) R.bloom.strength = S.timeKey === 'night' ? 0.6 : 0.3;
+  resize();
+  syncButtons();
 }
 
 function setTime(k) {
@@ -463,6 +453,8 @@ function setTime(k) {
     const u = s.material.uniforms;
     u.turbidity.value = T.turb; u.rayleigh.value = T.ray; u.mieCoefficient.value = T.mie; u.mieDirectionalG.value = T.g;
     u.sunPosition.value.copy(sunDir);
+    // 뭉게구름: 덮는 정도·두께·크기
+    u.cloudCoverage.value = T.cloud[0]; u.cloudDensity.value = T.cloud[1]; u.cloudScale.value = T.cloud[2]; u.cloudElevation.value = 0.55;
   }
   const night = T.night;
   sky.visible = k !== 'night';
@@ -490,7 +482,7 @@ function setTime(k) {
   scene.environment = R.envRT.texture;
   scene.environmentIntensity = T.env;
   if (S.real) S.real.setTime(k);
-  updateBloom();
+  if (R.post) R.post.setLook(k);
   syncButtons();
 }
 
@@ -928,7 +920,9 @@ function loop(now) {
 }
 
 function step(dt) {
+  S.dt = dt;
   updateCamera(dt);
+  if (R.sky.visible) R.sky.material.uniforms.time.value += dt; // 구름이 천천히 흘러가요
   const c = S.cam;
   S.vis = [c.x, c.z];
   $('rvx-needle').style.transform = `rotate(${(-c.yaw * 180) / Math.PI}deg)`;
@@ -1043,13 +1037,13 @@ function updateSignals(t) {
 }
 
 function render() {
-  if (R.composer) R.composer.render();
+  if (R.post) R.post.render(S.dt || 0.016);
   else R.renderer.render(R.scene, R.camera);
 }
 
 window.openRealityView = open;
 window.closeRealityView = close;
-window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo };
+window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo, QUALITY, setQuality };
 // 시트가 이미 열려 있으면 버튼을 켜 준다
 const rvBtn = document.getElementById('rv');
 if (rvBtn) { rvBtn.disabled = false; const note = document.getElementById('note'); if (note) note.textContent = ''; }
