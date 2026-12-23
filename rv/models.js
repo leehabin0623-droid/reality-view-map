@@ -78,64 +78,148 @@ export function makePerson(color = '#2f7bff', ring = true) {
   return g;
 }
 
-/* 잎 카드로 만든 가로수: 잎 뭉치 그림을 붙인 판 여러 장을 둥글게 모아 부피감 있게 */
 function rnd(seed) { let x = seed >>> 0 || 1; return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296); }
-function crownCards(R, n, cy, rx, ry, size) {
-  const pos = [], nor = [], uv = [], idx = [];
-  const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion();
-  for (let k = 0; k < n; k++) {
-    // 타원체 안 임의 위치 (바깥쪽에 더 많이)
-    const u = R() * 2 - 1, th = R() * Math.PI * 2, r = Math.sqrt(1 - u * u), d = 0.45 + Math.sqrt(R()) * 0.55;
-    const c = new THREE.Vector3(Math.cos(th) * r * rx * d, u * ry * d + cy, Math.sin(th) * r * rx * d);
-    // 판 방향: 바깥을 보되 조금씩 흔들기
-    const out = new THREE.Vector3(c.x / rx, (c.y - cy) / ry, c.z / rx).normalize();
-    const nrm = out.clone().add(new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(1.2)).normalize();
-    q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
-    const spin = new THREE.Quaternion().setFromAxisAngle(nrm, R() * Math.PI * 2);
-    q.premultiply(spin);
-    const s = size * (0.75 + R() * 0.5);
-    a.set(s / 2, 0, 0).applyQuaternion(q); b.set(0, s / 2, 0).applyQuaternion(q);
-    const base = pos.length / 3;
-    for (const [i, j, uu, vv] of [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]]) {
-      v.copy(c).addScaledVector(a, i).addScaledVector(b, j);
-      pos.push(v.x, v.y, v.z);
-      // 빛은 수관 전체가 둥근 덩어리처럼 받도록 (판 방향 대신 중심에서 바깥쪽)
-      const nn = new THREE.Vector3(v.x / rx, (v.y - cy) / ry + 0.25, v.z / rx).normalize();
-      nor.push(nn.x, nn.y, nn.z);
-      uv.push(uu, vv);
+/* 가지 치는 나무: 줄기에서 가지가 2~3개씩 갈라지며 3단계까지 뻗고,
+   끝 가지마다 잎(겨울엔 잔가지) 카드를 달아요. o: 모양 값 */
+function branchTree(R, o) {
+  const wood = [], tips = [];
+  const up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
+  const seg = (a, b, r0, r1, sides) => {
+    const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+    if (len < 0.01) return;
+    const g = new THREE.CylinderGeometry(r1, r0, len, sides, 1, true);
+    g.deleteAttribute('uv');
+    g.translate(0, len / 2, 0);
+    g.applyQuaternion(q.setFromUnitVectors(up, d.normalize()));
+    g.translate(a.x, a.y, a.z);
+    wood.push(g);
+  };
+  const jit = (k) => new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(k);
+  const grow = (p, dir, len, rad, lvl) => {
+    const sides = lvl === 0 ? 7 : lvl === 1 ? 5 : lvl === 2 ? 4 : 3;
+    let end;
+    if (lvl < 2) { // 굵은 가지는 두 마디로 살짝 굽게
+      const mid = p.clone().addScaledVector(dir, len * 0.5).add(jit(len * 0.12));
+      end = mid.clone().addScaledVector(dir, len * 0.5).add(jit(len * 0.12));
+      seg(p, mid, rad, rad * 0.84, sides); seg(mid, end, rad * 0.84, rad * 0.7, sides);
+    } else {
+      end = p.clone().addScaledVector(dir, len).add(jit(len * 0.15));
+      seg(p, end, rad, rad * 0.6, sides);
     }
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    if (lvl >= o.levels) { tips.push([end, dir, len]); return; }
+    const n = lvl === 0 ? o.fork0 : R() < o.fork3 ? 3 : 2;
+    const az0 = R() * Math.PI * 2;
+    // dir 에 수직인 두 축
+    const a = new THREE.Vector3().crossVectors(dir, Math.abs(dir.y) < 0.9 ? up : new THREE.Vector3(1, 0, 0)).normalize();
+    const b = new THREE.Vector3().crossVectors(dir, a).normalize();
+    for (let i = 0; i < n; i++) {
+      const az = az0 + (i / n) * Math.PI * 2 + (R() - 0.5) * 0.9;
+      const tilt = o.tilt[lvl] * (0.75 + R() * 0.5);
+      const perp = a.clone().multiplyScalar(Math.cos(az)).addScaledVector(b, Math.sin(az));
+      const nd = dir.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(perp, Math.sin(tilt));
+      nd.y += o.upward; nd.normalize();
+      grow(end, nd, len * o.lenK * (0.82 + R() * 0.36), rad * 0.7 * o.radK, lvl + 1);
+    }
+    if (lvl === 0 && o.leader) grow(end, up.clone().add(jit(0.3)).normalize(), len * 0.55, rad * 0.7, 1); // 위로 이어지는 원줄기
+  };
+  grow(new THREE.Vector3(0, 0, 0), up.clone().add(jit(0.12)).normalize(), o.h0, o.r0, 0);
+
+  // 잎 카드: 가지 끝 둘레에 몇 장씩, 빛은 수관 전체가 둥근 덩어리처럼 받도록
+  let cy = 0;
+  for (const [e] of tips) cy += e.y;
+  cy = cy / Math.max(1, tips.length) - 0.4;
+  const pos = [], nor = [], uv = [], idx = [];
+  const v = new THREE.Vector3(), ax = new THREE.Vector3(), ay = new THREE.Vector3();
+  for (const [e, d, len] of tips) {
+    for (let k = 0; k < o.leafPerTip; k++) {
+      const c = e.clone().addScaledVector(d, -len * 0.2 * R()).add(jit(len * 0.9));
+      const out = new THREE.Vector3(c.x, (c.y - cy) * 0.8, c.z).normalize();
+      const nrm = out.clone().add(jit(1.4)).normalize();
+      q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+      q.premultiply(new THREE.Quaternion().setFromAxisAngle(nrm, R() * Math.PI * 2));
+      const sz = o.leafSize * (0.75 + R() * 0.5);
+      ax.set(sz / 2, 0, 0).applyQuaternion(q); ay.set(0, sz / 2, 0).applyQuaternion(q);
+      const base = pos.length / 3;
+      for (const [i, j, uu, vv] of [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]]) {
+        v.copy(c).addScaledVector(ax, i).addScaledVector(ay, j);
+        pos.push(v.x, v.y, v.z);
+        const nn = new THREE.Vector3(v.x, (v.y - cy) * 0.9 + 0.6, v.z).normalize();
+        nor.push(nn.x, nn.y, nn.z);
+        uv.push(uu, vv);
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeBoundingSphere();
-  return g;
+  const crown = new THREE.BufferGeometry();
+  crown.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  crown.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  crown.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  crown.setIndex(idx);
+  crown.computeBoundingSphere();
+  const trunk = mergeGeometries(wood);
+  trunk.computeBoundingSphere();
+  return { trunk, crown };
 }
-function trunkGeo(R, h, r0, cy) {
-  const parts = [];
-  const main = new THREE.CylinderGeometry(r0 * 0.6, r0, h, 6, 1, true); main.translate(0, h / 2, 0); parts.push(main);
-  for (let k = 0; k < 3; k++) { // 수관 안으로 뻗는 굵은 가지
-    const len = 1.6 + R() * 1.2;
-    const br = new THREE.CylinderGeometry(r0 * 0.25, r0 * 0.45, len, 4, 1, true);
-    br.translate(0, len / 2, 0);
-    br.rotateZ(0.5 + R() * 0.35); br.rotateY((k / 3) * Math.PI * 2 + R() * 0.8);
-    br.translate(0, h * (0.82 + R() * 0.12), 0);
-    parts.push(br);
+
+/* 늘푸른 바늘잎나무 (소나무·전나무 느낌): 줄기 + 층층이 퍼진 잎 카드 */
+function conifer(R, h, r) {
+  const trunk = new THREE.CylinderGeometry(0.09, 0.2, h * 0.75, 6, 1, true);
+  trunk.deleteAttribute('uv');
+  trunk.translate(0, h * 0.375, 0);
+  const pos = [], nor = [], uv = [], idx = [];
+  const q = new THREE.Quaternion(), v = new THREE.Vector3(), ax = new THREE.Vector3(), ay = new THREE.Vector3();
+  const tiers = 6;
+  for (let t = 0; t < tiers; t++) {
+    const y = h * (0.3 + 0.68 * (t / (tiers - 1)));
+    const rad = r * (1 - t / tiers) + 0.3;
+    const n = 5 + Math.round(rad * 2);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + R();
+      const c = new THREE.Vector3(Math.cos(a) * rad * 0.55, y + (R() - 0.5) * 0.4, Math.sin(a) * rad * 0.55);
+      const nrm = new THREE.Vector3(Math.cos(a) * 0.5, 1, Math.sin(a) * 0.5).normalize();
+      q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+      const sz = rad * 1.1 + 0.6;
+      ax.set(sz / 2, 0, 0).applyQuaternion(q); ay.set(0, sz / 2, 0).applyQuaternion(q);
+      const base = pos.length / 3;
+      for (const [i, j, uu, vv] of [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]]) {
+        v.copy(c).addScaledVector(ax, i).addScaledVector(ay, j);
+        pos.push(v.x, v.y, v.z);
+        const nn = new THREE.Vector3(v.x, (v.y - h * 0.6) * 0.5 + 0.8, v.z).normalize();
+        nor.push(nn.x, nn.y, nn.z);
+        uv.push(uu, vv);
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
   }
-  return mergeGeometries(parts);
+  const crown = new THREE.BufferGeometry();
+  crown.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  crown.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  crown.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  crown.setIndex(idx);
+  crown.computeBoundingSphere();
+  return { trunk, crown, evergreen: true };
 }
+
+/** 나무 모양 묶음: street(길가) 3가지, park(공원) 2가지, pine(늘푸른) 1가지 */
 export function treeGeoms() {
   if (shared.tree) return shared.tree;
   const R = rnd(4242);
-  // 0: 가로수(조금 높고 갸름), 1: 공원 나무(둥글고 넓게)
-  shared.tree = [
-    { trunk: trunkGeo(R, 3.6, 0.17, 5), crown: crownCards(R, 32, 5.6, 2.3, 2.1, 2.0) },
-    { trunk: trunkGeo(R, 3.0, 0.2, 5), crown: crownCards(R, 34, 5.0, 2.9, 2.2, 2.3) },
-  ];
+  const street = { h0: 2.7, r0: 0.15, levels: 3, fork0: 3, fork3: 0.35, tilt: [0.55, 0.5, 0.6], lenK: 0.72, radK: 0.95, upward: 0.28, leafPerTip: 4, leafSize: 1.45, leader: true };
+  const park = { h0: 2.0, r0: 0.2, levels: 3, fork0: 3, fork3: 0.45, tilt: [0.8, 0.62, 0.6], lenK: 0.78, radK: 0.95, upward: 0.14, leafPerTip: 5, leafSize: 1.6, leader: false };
+  shared.tree = {
+    street: [0, 1, 2].map((i) => branchTree(R, { ...street, h0: street.h0 * (0.9 + i * 0.1), fork0: 3 - (i === 2 ? 1 : 0) })),
+    park: [0, 1].map((i) => branchTree(R, { ...park, h0: park.h0 * (0.9 + i * 0.25) })),
+    pine: [conifer(R, 9, 2.4)]
+  };
   return shared.tree;
+}
+
+/** 오늘 날짜와 반구로 계절 (잎 색·잎 유무) */
+export function seasonAt(lat, date = new Date()) {
+  if (Math.abs(lat) < 23) return 'summer';
+  let m = date.getMonth(); // 0..11
+  if (lat < 0) m = (m + 6) % 12;
+  return m === 11 || m <= 1 ? 'winter' : m <= 3 ? 'spring' : m <= 8 ? 'summer' : 'autumn';
 }
 
 /* 신호등: 기둥 + 길 위로 뻗은 팔 + 가로형 신호등 (빨강·노랑·화살표·초록) */

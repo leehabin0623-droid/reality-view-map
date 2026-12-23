@@ -1,12 +1,12 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=14';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=14';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=14';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=14';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=14';
-import { buildStreets, Y_ROAD } from './streets.js?v=14';
-import { placeSigns } from './signs.js?v=14';
+import { polygons, clipLine, clipRing } from './mvt.js?v=15';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=15';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=15';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms } from './models.js?v=15';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=15';
+import { buildStreets, Y_ROAD } from './streets.js?v=15';
+import { placeSigns } from './signs.js?v=15';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -18,7 +18,9 @@ const CAR = new Set(Object.keys(WIDTH));
 export const isWalkLine = (p) => p.class === 'path' || p.class === 'pedestrian' ||
   ['footway', 'sidewalk', 'steps', 'pedestrian', 'path', 'crossing', 'bridleway', 'cycleway'].includes(p.subclass);
 
-export function roadWidth(cls, oneway) {
+export function roadWidth(cls, oneway, region) {
+  // 미국·유럽 주택가 길은 양쪽에 주차 줄이 있어 더 넓어요 (OSM에는 폭 정보가 없어요)
+  if (cls === 'minor' && (region === 'us' || region === 'eu')) return region === 'us' ? (oneway ? 8.6 : 10.4) : (oneway ? 6.8 : 8.4);
   const w = WIDTH[cls];
   if (!w) return 2.6;
   return oneway ? w[1] : w[0];
@@ -274,7 +276,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     const walk = isWalkLine(p);
     const rail = cls === 'rail';
     const car = CAR.has(cls);
-    const width = rail ? 3.4 : roadWidth(cls, !!oneway);
+    const width = rail ? 3.4 : roadWidth(cls, !!oneway, O.region);
     const hw = width / 2;
     for (const part of f.parts) {
       for (const seg of clipLine(part, E)) {
@@ -294,7 +296,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
       }
     }
   }
-  const st = buildStreets(carLines, B, { alley: !!O.alley, leftHand: !!O.leftHand, inBld, seed });
+  const st = buildStreets(carLines, B, { alley: !!O.alley, leftHand: !!O.leftHand, region: O.region || 'other', inBld, seed });
   // 공원 나무가 찻길 위에 서지 않게
   for (let i = trees.length - 1; i >= 0; i--) if (st.onRoad(trees[i][0], trees[i][1], 0.4)) trees.splice(i, 1);
   const parkTrees = trees.length;
@@ -420,19 +422,38 @@ export function buildTile(data, tz, tx, ty, O, M) {
     list.forEach((it) => { const [x, z] = xz(it); const k = Math.floor(x / CH) + ',' + Math.floor(z / CH); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
     return [...m.values()];
   };
-  // 가로수 (잎 카드) : 공원 나무와 길가 나무는 모양이 조금 달라요
+  // 나무: 가지 친 나무 모양 여러 가지 + 늘푸른나무. 잎 색은 오늘 계절대로 (O.season)
   if (trees.length) {
     const tg = treeGeoms();
-    const byV = [[], []];
-    trees.forEach((t, i) => byV[i < parkTrees ? 1 : 0].push(t));
-    byV.forEach((all, vi) => {
+    const season = O.season || 'summer';
+    const east = O.region === 'kr' || O.region === 'jp';
+    const kinds = [...tg.street.map((g) => ({ g, list: [] })), ...tg.park.map((g) => ({ g, list: [] })), { g: tg.pine[0], list: [] }];
+    const PINE = kinds.length - 1;
+    trees.forEach((t, i) => {
+      const r = R();
+      let k;
+      if (i < parkTrees) k = r < (east ? 0.3 : 0.15) ? PINE : 3 + (r < 0.6 ? 0 : 1);
+      else k = Math.floor(r * 3);
+      kinds[k].list.push(t);
+    });
+    const leafColor = (ever) => {
+      const c = new THREE.Color();
+      const r = R();
+      if (ever) return c.setHSL(0.3 + r * 0.06, 0.35 + R() * 0.15, 0.36 + R() * 0.1);
+      if (season === 'winter') return c.setHSL(0.08, 0.05 + r * 0.08, 0.78 + R() * 0.2);
+      if (season === 'autumn') return r < 0.4 ? c.setHSL(0.125 + R() * 0.03, 0.8, 0.62 + R() * 0.14) : r < 0.75 ? c.setHSL(0.06 + R() * 0.03, 0.75, 0.55 + R() * 0.1) : c.setHSL(0.02 + R() * 0.02, 0.55, 0.45 + R() * 0.1);
+      if (season === 'spring') return east && r < 0.22 ? c.setHSL(0.95 + R() * 0.04, 0.4, 0.88) : c.setHSL(0.2 + R() * 0.06, 0.6 + R() * 0.15, 0.68 + R() * 0.14);
+      return c.setHSL(0.22 + r * 0.08, 0.45 + R() * 0.2, 0.52 + R() * 0.2);
+    };
+    kinds.forEach(({ g, list: all }) => {
+      if (!all.length) return;
       for (const list of byChunk(all, (t) => t)) {
         const its = list.map(([x, z, k]) => {
           q.setFromAxisAngle(up, R() * 6.28);
-          return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), new THREE.Color().setHSL(0.24 + R() * 0.07, 0.25 + R() * 0.2, 0.78 + R() * 0.17)];
+          return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), leafColor(g.evergreen)];
         });
-        inst(tg[vi].trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
-        inst(tg[vi].crown, M.leaf, its, ([m], o) => o.copy(m), { colors: ([, c]) => c, kind: 'tree' });
+        inst(g.trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
+        inst(g.crown, g.evergreen ? M.leafEver : M.leaf, its, ([m], o) => o.copy(m), { colors: ([, c]) => c, kind: 'tree' });
       }
     });
   }
@@ -449,6 +470,25 @@ export function buildTile(data, tz, tx, ty, O, M) {
       inst(ug.rig, M.metal, list, setU, { cast: false, kind: 'tree' });
       inst(ug.head, M.lamp, list, setU, { cast: false, kind: 'tree' });
     }
+  }
+  // 전깃줄: 두 점 사이를 살짝 처지게 (포물선 10마디)
+  if (st.wires.length) {
+    const pos = [];
+    for (const [x0, y0, z0, x1, y1, z1, sag] of st.wires) {
+      let px = x0, py = y0, pz = z0;
+      for (let i = 1; i <= 10; i++) {
+        const t = i / 10;
+        const x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = y0 + (y1 - y0) * t - 4 * sag * t * (1 - t);
+        pos.push(px, py, pz, x, y, z);
+        px = x; py = y; pz = z;
+      }
+    }
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    wg.computeBoundingSphere();
+    const wl = new THREE.LineSegments(wg, M.wire);
+    wl.matrixAutoUpdate = false;
+    group.add(wl);
   }
   // 신호등
   const sg = signalGeoms(), pg = pedGeoms();

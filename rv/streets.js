@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=14';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=15';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -98,15 +98,16 @@ function keepRanges(len, cuts) {
  */
 export function buildStreets(lines, B, ctx) {
   const { alley, leftHand, inBld } = ctx;
+  const west = ctx.region === 'us' || ctx.region === 'eu'; // 주택가에 가로수·주차 줄이 많은 곳
   const RH = leftHand ? -1 : 1;
   const R = rng(ctx.seed ^ 0x5bd1e995);
-  const out = { trees: [], lamps: [], utils: [], poles: [], arms: [], heads: [], peds: [], parked: [] };
+  const out = { trees: [], lamps: [], utils: [], wires: [], poles: [], arms: [], heads: [], peds: [], parked: [] };
   lines.forEach((L, id) => {
     L.id = id;
     L.flush = L.cls === 'service' || L.cls === 'track' || L.cls === 'raceway' || (alley && L.cls === 'minor');
     L.rank = RANK[L.cls] ?? 0;
     prep(L);
-    L.sw = !L.flush && !L.ramp && !L.bridge && SW[L.cls] ? SW[L.cls] : 0;
+    L.sw = !L.flush && !L.ramp && !L.bridge && SW[L.cls] ? (west && L.cls === 'minor' ? 3.2 : SW[L.cls]) : 0;
     L.cross = []; L.clusters = [];
   });
 
@@ -412,7 +413,8 @@ export function buildStreets(lines, B, ctx) {
   /* ---- 7) 가로수·가로등·골목 주차 ---- */
   const nearCluster = (L, s, pad) => L.clusters.some((C) => s > C.a - pad - (C.sig ? C.cw : 0) && s < C.b + pad + (C.sig ? C.cw : 0));
   for (const L of lines) {
-    if (L.sw >= 3 && (L.cls === 'primary' || L.cls === 'secondary' || L.cls === 'trunk' || (L.cls === 'tertiary' && hash('t' + L.id) % 2))) {
+    const homeTrees = west && L.cls === 'minor' && L.sw >= 2.4;
+    if (homeTrees || (L.sw >= 3 && (L.cls === 'primary' || L.cls === 'secondary' || L.cls === 'trunk' || (L.cls === 'tertiary' && hash('t' + L.id) % 2)))) {
       for (const sd of [1, -1]) {
         let s = 5 + R() * 6;
         while (s < L.len - 4) {
@@ -422,7 +424,7 @@ export function buildStreets(lines, B, ctx) {
             const c = sd * (e + 1.05), p = off(q, c);
             if (!onRoad(p[0], p[1], 0.5) && !inBld(p[0], p[1])) out.trees.push([p[0], p[1], 0.8 + R() * 0.4, q, c]);
           }
-          s += 11 + R() * 3.5;
+          s += homeTrees ? 7.5 + R() * 5 : 11 + R() * 3.5;
         }
       }
     }
@@ -437,16 +439,34 @@ export function buildStreets(lines, B, ctx) {
         out.lamps.push([p[0], p[1], Math.atan2(-sd * q.t[1], sd * q.t[0])]);
       }
     }
-    // 한국 골목의 전봇대 (가로등 달린 콘크리트 기둥)
+    // 한국 골목의 전봇대 (가로등 달린 콘크리트 기둥)와 전깃줄
     if (alley && L.flush && L.cls === 'minor' && L.len > 20) {
       const sd = -RH;
       const no = L.cross.map((c) => { const k = Math.max(0.35, c.sin), r = Math.max(c.eML, c.eMR) / k + 3; return [c.s - r, c.s + r]; });
+      let prev = null;
       for (let s = 8 + R() * 10; s < L.len - 6; s += 26 + R() * 8) {
         if (no.some(([a, b]) => s > a && s < b)) continue;
         const q = at(L, s);
         const p = off(q, sd * (L.hw + 0.35));
         if (inBld(p[0], p[1]) || onRoad(p[0], p[1], 0.05)) continue;
         out.utils.push([p[0], p[1], Math.atan2(-sd * q.t[1], sd * q.t[0])]);
+        // 가로대 위 전선 3가닥 + 아래쪽 통신선 2가닥 (기둥 기준 가로 위치 z, 높이 y)
+        const across = [-q.t[1] * sd, q.t[0] * sd]; // 기둥의 z 방향(골목을 가로지름)
+        const pin = (z, y) => [p[0] + across[0] * z, y, p[1] + across[1] * z];
+        const pins = [pin(-0.85, 9.3), pin(0, 9.3), pin(0.85, 9.3), pin(-0.28, 7.5), pin(-0.28, 7.1)];
+        if (prev && Math.hypot(p[0] - prev.p[0], p[1] - prev.p[1]) < 48) {
+          pins.forEach((a, i) => out.wires.push([...prev.pins[i], ...a, i < 3 ? 0.45 : 0.75]));
+        }
+        prev = { p, pins };
+        // 골목 건너편 집으로 가는 인입선 1~2가닥
+        for (let k = 0; k < 1 + (R() < 0.5 ? 1 : 0); k++) {
+          const along = (R() - 0.5) * 10;
+          const e = off(q, -sd * (L.hw + 0.45));
+          const ex = e[0] + q.t[0] * along, ez = e[1] + q.t[1] * along;
+          const bx = ex - across[0] * 1.2, bz = ez - across[1] * 1.2;
+          if (!inBld(bx, bz)) continue;
+          out.wires.push([...pin(-0.28, 7.3), ex, 5.6 + R() * 1.2, ez, 0.3]);
+        }
       }
     }
     // 골목·작은 길 주차 (교차점 근처는 비우기)
@@ -457,7 +477,7 @@ export function buildStreets(lines, B, ctx) {
       const no = L.cross.map((c) => { const k = Math.max(0.35, c.sin), r = Math.max(c.eML, c.eMR) / k + 5; return [c.s - r, c.s + r]; });
       for (const sd of sides) {
         for (let s = 7; s < L.len - 7; s += 5.8) {
-          if (R() > 0.42) continue;
+          if (R() > (alley ? 0.42 : 0.82)) continue;
           if (no.some(([a, b]) => s > a - 2.5 && s < b + 2.5)) continue;
           const q = at(L, s);
           const o = sd * (L.hw - (L.flush ? 0.95 : 1.05));
@@ -475,7 +495,7 @@ export function buildStreets(lines, B, ctx) {
   }
   // 너무 많으면 골고루 덜어내기 (화면이 느려지지 않게)
   const thin = (list, max) => { while (list.length > max) list.splice((R() * list.length) | 0, 1); };
-  thin(out.parked, 280); thin(out.trees, 900);
+  thin(out.parked, west ? 2000 : 280); thin(out.trees, west ? 1600 : 900);
   for (const t of out.trees) { const q = t[3], c = t[4]; rectUV(B.pit, q, c - 0.65, c + 0.65, -0.65, 0.65, 0); t.length = 3; } // 가로수 보호 덮개
   out.onRoad = onRoad;
   /** 그 점에 있는 찻길 (없으면 null) */

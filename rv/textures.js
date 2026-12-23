@@ -169,21 +169,60 @@ export function shopfront(night = false) {
 }
 
 /* 잎 뭉치 (투명 바탕, 잎 카드용) */
+/* 잎 카드 그림: 잔가지에 붙은 잎 여러 장. 색은 거의 회색으로 그리고 나무마다 계절 색을 곱해요 */
 export function leaves() {
   const [c, g] = canvas(256);
   const R = rnd(909);
   g.clearRect(0, 0, 256, 256);
-  for (let i = 0; i < 900; i++) {
-    // 가운데가 촘촘하고 가장자리가 성긴 둥근 뭉치
-    const a = R() * Math.PI * 2, r = Math.pow(R(), 0.7) * 112;
-    const x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r * 0.92;
-    const s = 5 + R() * 7;
-    const hue = 78 + R() * 40, sat = 32 + R() * 28, lit = 20 + R() * 24 + (y < 110 ? 8 : 0);
-    g.save(); g.translate(x, y); g.rotate(R() * Math.PI * 2);
-    g.fillStyle = `hsl(${hue},${sat}%,${lit}%)`;
-    g.beginPath(); g.ellipse(0, 0, s, s * 0.48, 0, 0, Math.PI * 2); g.fill();
-    if (R() < 0.35) { g.fillStyle = `hsla(${hue + 10},${sat + 10}%,${lit + 18}%,0.7)`; g.beginPath(); g.ellipse(-s * 0.2, -s * 0.1, s * 0.5, s * 0.2, 0, 0, Math.PI * 2); g.fill(); }
+  const leaf = (x, y, a, s, l) => {
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = `hsl(${70 + R() * 30},${8 + R() * 10}%,${l}%)`;
+    g.beginPath(); g.ellipse(s * 0.5, 0, s * 0.5, s * 0.24, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = `hsla(70,10%,${l + 14}%,0.6)`; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(s * 0.9, 0); g.stroke(); // 잎맥
     g.restore();
+  };
+  // 가운데에서 바깥으로 뻗은 잔가지 몇 개, 가지마다 잎이 어긋나게
+  for (let k = 0; k < 9; k++) {
+    const a0 = (k / 9) * Math.PI * 2 + R() * 0.5;
+    let x = 128 + Math.cos(a0) * 10, y = 128 + Math.sin(a0) * 10, a = a0;
+    g.strokeStyle = 'hsl(30,25%,22%)'; g.lineWidth = 2.2;
+    for (let st = 0; st < 9; st++) {
+      const nx = x + Math.cos(a) * 12, ny = y + Math.sin(a) * 12;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+      x = nx; y = ny; a += (R() - 0.5) * 0.5;
+      for (const side of [-1, 1]) leaf(x, y, a + side * (0.6 + R() * 0.5), 15 + R() * 12, 34 + R() * 34);
+      if (Math.hypot(x - 128, y - 128) > 112) break;
+    }
+  }
+  // 빈틈 채우기: 작은 잎 무리
+  for (let i = 0; i < 260; i++) {
+    const a = R() * Math.PI * 2, r = Math.pow(R(), 0.6) * 100;
+    leaf(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, R() * 6.28, 10 + R() * 10, 30 + R() * 36);
+  }
+  const t = tex(c, true, false);
+  t.premultiplyAlpha = false;
+  return t;
+}
+
+/* 겨울 나무 카드: 잎 없이 잔가지만 (갈라지며 가늘어지는 선) */
+export function twigs() {
+  const [c, g] = canvas(256);
+  const R = rnd(4711);
+  g.clearRect(0, 0, 256, 256);
+  g.lineCap = 'round';
+  const br = (x, y, a, len, w, d) => {
+    const nx = x + Math.cos(a) * len, ny = y + Math.sin(a) * len;
+    g.strokeStyle = `hsl(25,${14 + R() * 10}%,${18 + R() * 14}%)`;
+    g.lineWidth = w;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+    if (d <= 0 || w < 1.4) return;
+    const n = 2 + (R() < 0.35 ? 1 : 0);
+    for (let i = 0; i < n; i++) br(nx, ny, a + (R() - 0.5) * 1.3, len * (0.62 + R() * 0.2), w * 0.66, d - 1);
+  };
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + R() * 0.6;
+    br(128, 128, a, 34 + R() * 12, 6.5, 5);
   }
   const t = tex(c, true, false);
   t.premultiplyAlpha = false;

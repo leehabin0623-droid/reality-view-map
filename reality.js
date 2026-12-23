@@ -1,16 +1,16 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=14';
-import { decodeTile } from './rv/mvt.js?v=14';
-import { buildTile } from './rv/tile.js?v=14';
-import { Y_ROAD } from './rv/streets.js?v=14';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=14';
-import * as TX from './rv/textures.js?v=14';
-import { makeCar, makePerson } from './rv/models.js?v=14';
-import { buildLandmarks } from './rv/landmarks.js?v=14';
-import { SignBoard } from './rv/signs.js?v=14';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=14';
+import { Post } from './rv/post.js?v=15';
+import { decodeTile } from './rv/mvt.js?v=15';
+import { buildTile } from './rv/tile.js?v=15';
+import { Y_ROAD } from './rv/streets.js?v=15';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=15';
+import * as TX from './rv/textures.js?v=15';
+import { makeCar, makePerson, seasonAt } from './rv/models.js?v=15';
+import { buildLandmarks } from './rv/landmarks.js?v=15';
+import { SignBoard } from './rv/signs.js?v=15';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=15';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -388,8 +388,10 @@ function initRenderer() {
     rail: new THREE.MeshStandardMaterial({ color: '#6c665f', roughness: 0.95, ...gnd }),
     trunk: new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 0.9 }),
     leaf: new THREE.MeshStandardMaterial({ map: TX.leaves(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82 }),
+    leafEver: new THREE.MeshStandardMaterial({ alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85 }),
     metal: new THREE.MeshStandardMaterial({ color: '#50555b', roughness: 0.45, metalness: 0.6 }),
     concrete: new THREE.MeshStandardMaterial({ color: '#9a9893', roughness: 0.85 }),
+    wire: new THREE.LineBasicMaterial({ color: '#1b1c1e' }),
     lamp: new THREE.MeshStandardMaterial({ color: '#dfe3e6', emissive: '#ffd59a', emissiveIntensity: 0 }),
     // 신호등: 0번·1번 방향이 번갈아 켜져요
     sigPole: new THREE.MeshStandardMaterial({ color: '#7b8188', roughness: 0.5, metalness: 0.5 }),
@@ -402,6 +404,8 @@ function initRenderer() {
     carTire: new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.9 }),
   };
 
+  M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
+  R_TEX.leaves = M.leaf.map;
   const cursor = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
   cursor.rotation.x = -Math.PI / 2; cursor.renderOrder = 5; cursor.visible = false; cursor.userData.pulse = 0;
   scene.add(cursor);
@@ -728,6 +732,15 @@ function swing(model, ph) {
 }
 
 /* ---------- 열기/닫기 ---------- */
+const R_TEX = {};
+// 계절: 겨울엔 잎 대신 잔가지 그림
+function setSeason(k) {
+  const M = R.M;
+  if (k === 'winter' && !R_TEX.twigs) R_TEX.twigs = TX.twigs();
+  const map = k === 'winter' ? R_TEX.twigs : R_TEX.leaves;
+  if (M.leaf.map !== map) { M.leaf.map = map; M.leaf.alphaTest = k === 'winter' ? 0.3 : 0.42; M.leaf.needsUpdate = true; }
+}
+
 let mapState = null, marker = null, miniHandler = null;
 
 async function open(sel) {
@@ -742,6 +755,8 @@ async function open(sel) {
   S.O = makeOrigin(sel.lngLat);
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
   S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
+  S.O.season = seasonAt(sel.lngLat[1]);
+  setSeason(S.O.season);
   S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
   S.lms = buildLandmarks(toLocal, R.M);
