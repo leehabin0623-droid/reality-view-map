@@ -1,8 +1,8 @@
 // 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
 import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { carGeoms } from './cars.js?v=21';
-import { tagGeoms } from './geom.js?v=21';
+import { carGeoms } from './cars.js?v=22';
+import { tagGeoms } from './geom.js?v=22';
 
 const shared = {};
 const mats = {};

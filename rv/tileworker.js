@@ -1,8 +1,8 @@
 // 타일 만들기 일꾼 (Web Worker): 지도 조각을 받아(fetch) 풀고(decodeTile) 거리를 만들어(buildTile) 숫자 배열로 돌려보내요.
 // 화면을 그리는 쪽은 그동안 멈추지 않아요. 돌려받은 것은 reality.js 가 rv/tilecodec.js 로 다시 세워요.
-import { decodeTile } from './mvt.js?v=21';
-import { buildTile } from './tile.js?v=21';
-import { packTile } from './tilecodec.js?v=21';
+import { decodeTile } from './mvt.js?v=22';
+import { buildTile } from './tile.js?v=22';
+import { packTile } from './tilecodec.js?v=22';
 
 let M = null; // 재질 이름 나무 (진짜 재질은 화면 쪽에만 있어요)
 let gotM;

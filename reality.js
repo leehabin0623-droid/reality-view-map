@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=21';
-import { decodeTile } from './rv/mvt.js?v=21';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=21';
-import { Y_ROAD } from './rv/streets.js?v=21';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=21';
-import * as TX from './rv/textures.js?v=21';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=21';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=21';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=21';
-import { SignBoard } from './rv/signs.js?v=21';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=21';
-import { makeEnv } from './rv/env.js?v=21';
+import { Post } from './rv/post.js?v=22';
+import { decodeTile } from './rv/mvt.js?v=22';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=22';
+import { Y_ROAD } from './rv/streets.js?v=22';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=22';
+import * as TX from './rv/textures.js?v=22';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=22';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=22';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=22';
+import { SignBoard } from './rv/signs.js?v=22';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=22';
+import { makeEnv } from './rv/env.js?v=22';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -647,7 +647,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=21', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=22', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;
@@ -772,6 +772,79 @@ function compileShadowFor(obj) {
   return p;
 }
 
+/* 거리 셰이더도 조각이 오기 전에 미리 만들어요.
+   조각에 나오는 (재질, 물체 종류, 모양 속성, 그림자) 조합을 기억해 두었다가(처음엔 아래 SEED_VARIANTS),
+   열 때 같은 조합의 아주 작은 대역을 만들어 셰이더를 준비해요. 일꾼이 거리를 만드는 동안 함께 진행돼서,
+   셰이더 캐시가 없는 첫 방문에도 조각이 도착하면 바로 넣을 수 있어요 */
+const VAR_STORE = 'rv-variants-1';
+const VATTR = ['normal', 'uv', 'uv1', 'uv2', 'uv3', 'tangent', 'color'];
+const VAR = { set: null, keyOf: null };
+function variantSet() {
+  if (VAR.set) return VAR.set;
+  VAR.set = new Set(SEED_VARIANTS);
+  try { for (const v of JSON.parse(localStorage.getItem(VAR_STORE) || '[]')) VAR.set.add(v); } catch (e) { /* 무시 */ }
+  return VAR.set;
+}
+function matKeyMap() {
+  if (VAR.keyOf) return VAR.keyOf;
+  const m = new Map();
+  const walk = (v, p) => {
+    if (!v) return;
+    if (v.isMaterial) { m.set(v, p); return; }
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, p + (p ? '.' : '') + i));
+    else if (Object.getPrototypeOf(v) === Object.prototype) for (const k in v) walk(v[k], p + (p ? '.' : '') + k);
+  };
+  walk(R.M, '');
+  return (VAR.keyOf = m);
+}
+function recordVariants(group) {
+  const set = variantSet(), keyOf = matKeyMap();
+  let added = false;
+  group.traverse((o) => {
+    if (!o.material || Array.isArray(o.material)) return;
+    const k = keyOf.get(o.material);
+    const kind = o.isInstancedMesh ? (o.instanceColor ? 'Ic' : 'I') : o.isLine ? 'L' : o.isMesh ? 'M' : null;
+    if (k === undefined || !kind) return;
+    const a = o.geometry.attributes;
+    const v = [k, kind, VATTR.map((n) => (a[n] ? a[n].itemSize : 0)).join(''), o.castShadow ? 1 : 0].join('|');
+    if (!set.has(v)) { set.add(v); added = true; }
+  });
+  if (added) try { localStorage.setItem(VAR_STORE, JSON.stringify([...set].slice(-400))); } catch (e) { /* 무시 */ }
+}
+function variantProxies() {
+  const g = new THREE.Group();
+  for (const v of variantSet()) {
+    const [k, kind, at, cast] = v.split('|');
+    let mat = R.M;
+    for (const p of k.split('.')) mat = mat && mat[p];
+    if (!mat || !mat.isMaterial || !at) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3), 3));
+    VATTR.forEach((n, i) => { const sz = +at[i]; if (sz) geo.setAttribute(n, new THREE.Float32BufferAttribute(new Float32Array(sz), sz)); });
+    let o;
+    if (kind === 'I' || kind === 'Ic') {
+      o = new THREE.InstancedMesh(geo, mat, 0);
+      if (kind === 'Ic') o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
+    } else o = kind === 'L' ? new THREE.LineSegments(geo, mat) : new THREE.Mesh(geo, mat);
+    o.castShadow = cast === '1';
+    g.add(o);
+  }
+  return g;
+}
+// 처음 쓰는 조합 목록 (미국·한국·일본·유럽 거리, 사계절에서 모았어요). 새 조합은 위에서 기억해요
+const SEED_VARIANTS = [
+  'asphalt|M|3200000|0', 'beacon|I|3200000|0', 'blue|M|3200000|0', 'carGlass|I|3000003|0', 'carPaint|Ic|3000000|1', 'carShadow|I|3200000|0',
+  'carTire|I|3000003|0', 'concrete|I|3200000|1', 'curbTop|M|3200000|0', 'curb|M|3200000|0', 'fac|M|3200000|1', 'fe|M|3200000|1',
+  'flush|M|3200000|0', 'grass|M|3200000|0', 'lamp|I|3200000|0', 'leafEver|Ic|3200000|1', 'leaf|Ic|3200000|1', 'litter|Ic|3000000|0',
+  'manhole|I|3000003|0', 'mech|M|3200003|1', 'metal|I|3200000|0', 'metal|I|3200000|1', 'pad|M|3200000|0', 'path|M|3200000|0',
+  'pedLamp.g.0|I|3200000|0', 'pedLamp.g.1|I|3200000|0', 'pedLamp.r.0|I|3200000|0', 'pedLamp.r.1|I|3200000|0', 'pitch|M|3200000|0', 'pit|M|3200000|0',
+  'plaza|M|3200000|0', 'prop|I|3000003|1', 'rail|M|3200000|0', 'roof|M|3200003|1', 'sand|M|3200000|0', 'sidewalk|M|3200000|0',
+  'sigBody|I|3200000|1', 'sigLamp.g.0|I|3200000|0', 'sigLamp.g.1|I|3200000|0', 'sigLamp.r.0|I|3200000|0', 'sigLamp.r.1|I|3200000|0', 'sigLamp.y.0|I|3200000|0',
+  'sigLamp.y.1|I|3200000|0', 'sigOff|I|3200000|0', 'sigPole|I|3200000|1', 'stoop|Ic|3000003|0', 'stoop|Ic|3000003|1', 'stoop|I|3000003|1',
+  'stoop|M|3200003|1', 'tactile|M|3200000|0', 'track|M|3200000|0', 'trunk|I|3000000|1', 'water|M|3200000|0', 'whiteFlush|M|3200000|0',
+  'white|M|3200000|0', 'wire|L|0000000|0', 'wood|M|3200000|0', 'yellow|M|3200000|0',
+];
+
 // 재질 텍스처를 그래픽 카드로 미리 올려 둬요 (처음 그릴 때 한꺼번에 올리면 멈춰요). 일꾼이 거리를 만드는 동안 조금씩
 function texturesOf(root) {
   const out = new Set();
@@ -872,6 +945,7 @@ function loadTile(t) {
         perf('build', pt, { key: t.key });
       }
       if (gone()) { disposeGroup(res.group); return; }
+      recordVariants(res.group);
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
       if (realShown()) setBldVis(res.group, false);
@@ -1155,8 +1229,11 @@ async function open(sel) {
   nearPool();
   // 2) 셰이더 미리 만들기: 하늘·땅·후처리·주변 차와 사람 (여러 개를 동시에, 화면을 멈추지 않고)
   pt = performance.now();
-  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), compileShadowFor(R.scene), compileShadowFor(npcSamples())]).then(() => perf('warm', pt));
-  preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid);
+  const vp = variantProxies();
+  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), compileFor(vp),
+    compileShadowFor(R.scene), compileShadowFor(npcSamples()), compileShadowFor(vp)]).then(() => perf('warm', pt, { n: vp.children.length }));
+  // 텍스처는 셰이더 준비가 끝난 뒤 올려요 (그래픽 쪽이 셰이더를 만드는 동안 올리면 그만큼 기다려요)
+  warm.then(() => preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid));
   if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
@@ -1539,7 +1616,7 @@ function render() {
 
 window.openRealityView = open;
 window.closeRealityView = close;
-window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo, QUALITY, setQuality };
+window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo, QUALITY, setQuality, variants: () => [...variantSet()].sort() };
 // 시트가 이미 열려 있으면 버튼을 켜 준다
 const rvBtn = document.getElementById('rv');
 if (rvBtn) { rvBtn.disabled = false; const note = document.getElementById('note'); if (note) note.textContent = ''; }
