@@ -1,13 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
-import { polygons, clipLine, clipRing } from './mvt.js?v=23';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=23';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=23';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=23';
-import { carTypeOf } from './cars.js?v=23';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify, tagGeoms } from './geom.js?v=23';
-import { buildStreets, Y_ROAD } from './streets.js?v=23';
-import { placeSigns } from './signs.js?v=23';
+import { polygons, clipLine, clipRing } from './mvt.js?v=24';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=24';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=24';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=24';
+import { carTypeOf } from './cars.js?v=24';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify, tagGeoms } from './geom.js?v=24';
+import { buildStreets, Y_ROAD } from './streets.js?v=24';
+import { placeSigns } from './signs.js?v=24';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -296,16 +296,17 @@ export function buildTile(data, tz, tx, ty, O, M) {
 
   /* 건물 자리 격자 (가로수·신호등이 건물 안에 서지 않게) */
   const BG = 25, bgrid = new Map();
+  const gk = (x, z) => (x + 16384) * 32768 + (z + 16384); // 칸 번호를 숫자 하나로
   for (const b of blds) {
     let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
     for (const p of b.ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
     b.bb = [x0, z0, x1, z1];
     for (let x = Math.floor(x0 / BG); x <= Math.floor(x1 / BG); x++) for (let z = Math.floor(z0 / BG); z <= Math.floor(z1 / BG); z++) {
-      const k = x + ',' + z; let l = bgrid.get(k); if (!l) bgrid.set(k, (l = [])); l.push(b);
+      const k = gk(x, z); let l = bgrid.get(k); if (!l) bgrid.set(k, (l = [])); l.push(b);
     }
   }
   const inBld = (x, z) => {
-    const l = bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG));
+    const l = bgrid.get(gk(Math.floor(x / BG), Math.floor(z / BG)));
     if (!l) return false;
     for (const b of l) if (x >= b.bb[0] && x <= b.bb[2] && z >= b.bb[1] && z <= b.bb[3] && b.bottom < 3 && pointInRing(x, z, b.ring)) return true;
     return false;
@@ -361,7 +362,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     if (px < 0 || py < 0 || px > E || py > E) continue;
     pois.push({ p: tf(px, py), name: String(nm), cls: p.class, sub: p.subclass || '', rank: +p.rank || 100, level: p.level != null ? +p.level : null });
   }
-  const signs = placeSigns(pois, (x, z) => bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG)) || [], st.onRoad);
+  const signs = placeSigns(pois, (x, z) => bgrid.get(gk(Math.floor(x / BG), Math.floor(z / BG))) || [], st.onRoad);
 
   const stoops = [];
   const planters = [];
@@ -618,7 +619,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
   const CH = 480;
   const byChunk = (list, xz, size = CH) => {
     const m = new Map();
-    list.forEach((it) => { const [x, z] = xz(it); const k = Math.floor(x / size) + ',' + Math.floor(z / size); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
+    list.forEach((it) => { const [x, z] = xz(it); const k = gk(Math.floor(x / size), Math.floor(z / size)); let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(it); });
     return [...m.values()];
   };
   // 나무: 가지 친 나무 모양 여러 가지 + 늘푸른나무. 잎 색은 오늘 계절대로 (O.season)

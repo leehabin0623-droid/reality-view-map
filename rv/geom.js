@@ -12,14 +12,33 @@ export function tagGeoms(obj, path) {
   return obj;
 }
 
+/** 정점 버퍼. JS 배열에 push 한 뒤 Float32Array 로 바꾸던 것을, 처음부터 늘어나는 Float32Array 에 바로 써요
+ *  (값은 똑같이 float32 로 반올림돼서 결과는 같고, 복사·쓰레기가 줄어 거리 만들기가 빨라요) */
 export class Buf {
-  constructor(color = false) { this.p = []; this.n = []; this.u = []; this.c = color ? [] : null; }
-  v(x, y, z, nx, ny, nz, u, w, col) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.u.push(u, w); if (this.c) this.c.push(col.r, col.g, col.b); }
+  constructor(color = false) {
+    this.k = 0; this.cap = 256;
+    this.p = new Float32Array(768); this.n = new Float32Array(768); this.u = new Float32Array(512); this.c = color ? new Float32Array(768) : null;
+  }
+  grow() {
+    const cap = this.cap * 2, g = (a, s) => { const b = new Float32Array(cap * s); b.set(a); return b; };
+    this.p = g(this.p, 3); this.n = g(this.n, 3); this.u = g(this.u, 2); if (this.c) this.c = g(this.c, 3);
+    this.cap = cap;
+  }
+  v(x, y, z, nx, ny, nz, u, w, col) {
+    if (this.k === this.cap) this.grow();
+    const i = this.k * 3, j = this.k * 2, p = this.p, n = this.n;
+    p[i] = x; p[i + 1] = y; p[i + 2] = z; n[i] = nx; n[i + 1] = ny; n[i + 2] = nz;
+    this.u[j] = u; this.u[j + 1] = w;
+    if (this.c) { const c = this.c; c[i] = col.r; c[i + 1] = col.g; c[i + 2] = col.b; }
+    this.k++;
+  }
   // 위를 향하는 바닥 삼각형 (평면 UV)
   triUp(a, b, c, y, s, col) {
     const cr = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
     if (cr < 0) { const t = b; b = c; c = t; }
-    for (const q of [a, b, c]) this.v(q[0], y, q[1], 0, 1, 0, q[0] / s, q[1] / s, col);
+    this.v(a[0], y, a[1], 0, 1, 0, a[0] / s, a[1] / s, col);
+    this.v(b[0], y, b[1], 0, 1, 0, b[0] / s, b[1] / s, col);
+    this.v(c[0], y, c[1], 0, 1, 0, c[0] / s, c[1] / s, col);
   }
   // 위를 향하는 사각형 (네 점, UV 0..1 을 직접 줌)
   quadUp(P, y, uvs, col) {
@@ -33,19 +52,23 @@ export class Buf {
   }
   // 세로 벽 사각형 (a→b, 아래 y0 위 y1), 바깥 방향 (nx, nz)
   wall(a, b, y0, y1, nx, nz, u0, u1, col) {
-    const A0 = [a[0], y0, a[1], u0, 0], B0 = [b[0], y0, b[1], u1, 0], B1 = [b[0], y1, b[1], u1, 1], A1 = [a[0], y1, a[1], u0, 1];
-    // 바깥쪽에서 볼 때 반시계가 되도록
+    // 바깥쪽에서 볼 때 반시계가 되도록: A0 B0 B1 A0 B1 A1, 반대면 A0 B1 B0 A0 A1 B1 (임시 배열 없이)
     const cr = (b[0] - a[0]) * nz - (b[1] - a[1]) * nx;
-    const quad = cr > 0 ? [A0, B0, B1, A0, B1, A1] : [A0, B1, B0, A0, A1, B1];
-    for (const q of quad) this.v(q[0], q[1], q[2], nx, 0, nz, q[3], q[4], col);
+    const ax = a[0], az = a[1], bx = b[0], bz = b[1];
+    this.v(ax, y0, az, nx, 0, nz, u0, 0, col);
+    if (cr > 0) { this.v(bx, y0, bz, nx, 0, nz, u1, 0, col); this.v(bx, y1, bz, nx, 0, nz, u1, 1, col); }
+    else { this.v(bx, y1, bz, nx, 0, nz, u1, 1, col); this.v(bx, y0, bz, nx, 0, nz, u1, 0, col); }
+    this.v(ax, y0, az, nx, 0, nz, u0, 0, col);
+    if (cr > 0) { this.v(bx, y1, bz, nx, 0, nz, u1, 1, col); this.v(ax, y1, az, nx, 0, nz, u0, 1, col); }
+    else { this.v(ax, y1, az, nx, 0, nz, u0, 1, col); this.v(bx, y1, bz, nx, 0, nz, u1, 1, col); }
   }
-  get empty() { return !this.p.length; }
+  get empty() { return !this.k; }
   geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    if (this.c) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    const g = new THREE.BufferGeometry(), k = this.k;
+    g.setAttribute('position', new THREE.BufferAttribute(this.p.slice(0, k * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.n.slice(0, k * 3), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.u.slice(0, k * 2), 2));
+    if (this.c) g.setAttribute('color', new THREE.BufferAttribute(this.c.slice(0, k * 3), 3));
     g.computeBoundingSphere();
     return g;
   }

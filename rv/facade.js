@@ -74,26 +74,46 @@ export function floorHeight(style, seed) { return FLOOR_H[style] * (0.95 + seed 
 
 /** 외벽 정점 버퍼: 위치, 법선, (벽 위 가로 m, 높이 m), 건물 정보, 벽 정보 */
 const NO_B = [0, -2, 0];
+// 늘어나는 Float32Array 들 (rv/geom.js 의 Buf 와 같은 방식: 결과는 같고 더 빨라요)
+const FB_SIZES = { p: 3, n: 3, u: 2, f: 4, s: 3, b: 3 };
 export class FBuf {
-  constructor() { this.p = []; this.n = []; this.u = []; this.f = []; this.s = []; this.b = []; }
-  get empty() { return !this.p.length; }
+  constructor() {
+    this.k = 0; this.cap = 192;
+    for (const [a, sz] of Object.entries(FB_SIZES)) this[a] = new Float32Array(this.cap * sz);
+  }
+  get empty() { return !this.k; }
   // a→b 벽 한 장. ua/ub: 그 끝의 가로 위치(m). F: [종류, 난수, 층높이, 꼭대기], S: [벽 길이, 가게, 색]
   // Bv: [창 칸 수(0이면 셰이더가 정함), 문 칸(-2 셰이더가 정함, -1 없음), 1층을 올린 높이(m, 현관 계단)]
   quad(a, b, y0, y1, nx, nz, ua, ub, F, S, Bv = NO_B) {
-    const A0 = [a[0], y0, a[1], ua], B0 = [b[0], y0, b[1], ub], B1 = [b[0], y1, b[1], ub], A1 = [a[0], y1, a[1], ua];
-    for (const q of [A0, B0, B1, A0, B1, A1]) {
-      this.p.push(q[0], q[1], q[2]); this.n.push(nx, 0, nz); this.u.push(q[3], q[1]);
-      this.f.push(F[0], F[1], F[2], F[3]); this.s.push(S[0], S[1], S[2]); this.b.push(Bv[0], Bv[1], Bv[2]);
+    if (this.k + 6 > this.cap) {
+      const cap = Math.max(this.cap * 2, this.k + 6);
+      for (const [a2, sz] of Object.entries(FB_SIZES)) { const nb = new Float32Array(cap * sz); nb.set(this[a2]); this[a2] = nb; }
+      this.cap = cap;
     }
+    // 점 순서: A0 B0 B1 A0 B1 A1
+    const ax = a[0], az = a[1], bx = b[0], bz = b[1], k = this.k;
+    const P = [ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y0, az, bx, y1, bz, ax, y1, az];
+    const U = [ua, y0, ub, y0, ub, y1, ua, y0, ub, y1, ua, y1];
+    this.p.set(P, k * 3); this.u.set(U, k * 2);
+    const n = this.n, f = this.f, s = this.s, bb = this.b;
+    for (let i = 0; i < 6; i++) {
+      const v = k + i;
+      n[v * 3] = nx; n[v * 3 + 1] = 0; n[v * 3 + 2] = nz;
+      f[v * 4] = F[0]; f[v * 4 + 1] = F[1]; f[v * 4 + 2] = F[2]; f[v * 4 + 3] = F[3];
+      s[v * 3] = S[0]; s[v * 3 + 1] = S[1]; s[v * 3 + 2] = S[2];
+      bb[v * 3] = Bv[0]; bb[v * 3 + 1] = Bv[1]; bb[v * 3 + 2] = Bv[2];
+    }
+    this.k = k + 6;
   }
   geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    g.setAttribute('aF', new THREE.Float32BufferAttribute(this.f, 4));
-    g.setAttribute('aS', new THREE.Float32BufferAttribute(this.s, 3));
-    g.setAttribute('aB', new THREE.Float32BufferAttribute(this.b, 3));
+    const g = new THREE.BufferGeometry(), k = this.k;
+    const at = (a, sz) => new THREE.BufferAttribute(this[a].slice(0, k * sz), sz);
+    g.setAttribute('position', at('p', 3));
+    g.setAttribute('normal', at('n', 3));
+    g.setAttribute('uv', at('u', 2));
+    g.setAttribute('aF', at('f', 4));
+    g.setAttribute('aS', at('s', 3));
+    g.setAttribute('aB', at('b', 3));
     g.computeBoundingSphere();
     return g;
   }

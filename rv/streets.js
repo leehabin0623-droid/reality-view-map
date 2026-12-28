@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=23';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=24';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -113,6 +113,7 @@ export function buildStreets(lines, B, ctx) {
 
   /* ---- 선분 격자 ---- */
   const grid = new Map();
+  const gk = (x, z) => (x + 16384) * 32768 + (z + 16384); // 칸 번호를 숫자 하나로 (글자 키보다 빠르고 쓰레기가 안 생겨요)
   let stamp = 0;
   const build = (padOf) => {
     grid.clear();
@@ -121,13 +122,13 @@ export function buildStreets(lines, B, ctx) {
       const e = { L, i, a, b, len: L.S[i + 1] - L.S[i], tx: L.T[i][0], tz: L.T[i][1], eLa: L.eL[i], eRa: L.eR[i], eLb: L.eL[i + 1], eRb: L.eR[i + 1], st: 0 };
       const x0 = Math.floor((Math.min(a[0], b[0]) - pad) / G), x1 = Math.floor((Math.max(a[0], b[0]) + pad) / G);
       const z0 = Math.floor((Math.min(a[1], b[1]) - pad) / G), z1 = Math.floor((Math.max(a[1], b[1]) + pad) / G);
-      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; let l = grid.get(k); if (!l) grid.set(k, (l = [])); l.push(e); }
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = gk(x, z); let l = grid.get(k); if (!l) grid.set(k, (l = [])); l.push(e); }
     }
   };
   const visit = (x0, z0, x1, z1, fn) => {
     stamp++;
     for (let cx = Math.floor(x0 / G); cx <= Math.floor(x1 / G); cx++) for (let cz = Math.floor(z0 / G); cz <= Math.floor(z1 / G); cz++) {
-      const l = grid.get(cx + ',' + cz);
+      const l = grid.get(gk(cx, cz));
       if (!l) continue;
       for (const e of l) { if (e.st === stamp) continue; e.st = stamp; if (fn(e) === true) return true; }
     }
@@ -555,7 +556,23 @@ export function buildStreets(lines, B, ctx) {
     }
   }
   // 너무 많으면 골고루 덜어내기 (화면이 느려지지 않게)
-  const thin = (list, max) => { while (list.length > max) list.splice((R() * list.length) | 0, 1); };
+  // 예전에는 splice 를 수천 번(느림). 같은 난수로 같은 것을 빼되, 남은 것 중 k번째를 펜윅 트리로 바로 찾아요
+  const thin = (list, max) => {
+    const n = list.length;
+    if (n <= max) return;
+    const bit = new Int32Array(n + 1), alive = new Uint8Array(n).fill(1);
+    for (let i = 1; i <= n; i++) { bit[i]++; const j = i + (i & -i); if (j <= n) bit[j] += bit[i]; }
+    let top = 1; while (top * 2 <= n) top *= 2;
+    for (let len = n; len > max; len--) {
+      let pos = 0, rem = ((R() * len) | 0) + 1; // 남은 것 중 rem 번째
+      for (let st = top; st; st >>= 1) { const nx = pos + st; if (nx <= n && bit[nx] < rem) { pos = nx; rem -= bit[nx]; } }
+      alive[pos] = 0;
+      for (let i = pos + 1; i <= n; i += i & -i) bit[i]--;
+    }
+    let w = 0;
+    for (let i = 0; i < n; i++) if (alive[i]) list[w++] = list[i];
+    list.length = w;
+  };
   thin(out.parked, west ? 2000 : 280); thin(out.trees, west ? 1600 : 900); thin(out.props, 2500);
   for (const t of out.trees) {
     const q = t[3], c = t[4];
