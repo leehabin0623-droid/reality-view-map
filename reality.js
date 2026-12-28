@@ -3,14 +3,15 @@ import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
 import { Post } from './rv/post.js?v=18';
 import { decodeTile } from './rv/mvt.js?v=18';
-import { buildTile } from './rv/tile.js?v=18';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=18';
 import { Y_ROAD } from './rv/streets.js?v=18';
 import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=18';
 import * as TX from './rv/textures.js?v=18';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms } from './rv/models.js?v=18';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=18';
 import { buildLandmarks } from './rv/landmarks.js?v=18';
 import { SignBoard } from './rv/signs.js?v=18';
 import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=18';
+import { makeEnv } from './rv/env.js?v=18';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -29,9 +30,9 @@ const isLeftHand = ([lng, lat]) => LEFT_HAND.some(([a, b, c, d]) => lng >= a && 
 
 /* ---------- 시간대 ---------- */
 const TIMES = {
-  day: { label: '낮', elev: 55, az: 160, turb: 5, ray: 1.3, mie: 0.004, g: 0.8, exp: 0.85, sun: 7, sunColor: '#fff1dd', hemi: 0.6, env: 0.12, fog: '#c7d3de', night: 0, cloud: [0.42, 0.55, 0.00016] },
-  sunset: { label: '노을', elev: 6, az: 250, turb: 8, ray: 2.8, mie: 0.012, g: 0.92, exp: 0.62, sun: 4, sunColor: '#ffb27a', hemi: 0.45, env: 0.1, fog: '#d7a98d', night: 0.35, cloud: [0.5, 0.5, 0.00014] },
-  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.95, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.75, env: 0.3, fog: '#0b1224', night: 1, cloud: [0.3, 0.4, 0.00016] }
+  day: { label: '낮', elev: 46, az: 160, turb: 5, ray: 1.3, mie: 0.004, g: 0.8, exp: 0.85, sun: 7, sunColor: '#fff2e2', hemi: 0.15, hemiC: ['#e6ebf0', '#6b6153'], env: 1.25, skyGain: 0.55, skySat: 0.8, fog: '#c9d2da', night: 0, cloud: [0.42, 0.55, 0.00016] },
+  sunset: { label: '노을', elev: 6, az: 250, turb: 8, ray: 2.8, mie: 0.012, g: 0.92, exp: 0.62, sun: 4, sunColor: '#ffb27a', hemi: 0.15, hemiC: ['#f2c7a6', '#6b6153'], env: 1.0, fog: '#d7a98d', night: 0.35, cloud: [0.5, 0.5, 0.00014] },
+  night: { label: '밤', elev: 35, az: 200, turb: 1, ray: 0.2, mie: 0.002, g: 0.7, exp: 0.95, sun: 0.6, sunColor: '#9fb4ff', hemi: 0.75, hemiC: ['#4a5a8a', '#2b2a30'], env: 0.3, fog: '#0b1224', night: 1, cloud: [0.3, 0.4, 0.00016] }
 };
 const TIME_ORDER = ['day', 'sunset', 'night'];
 function defaultTime() { const h = new Date().getHours(); return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'sunset' : 'night'; }
@@ -94,6 +95,7 @@ function buildUI() {
       <button id="rvx-north" type="button" title="북쪽이 위로" aria-label="북쪽 보기"><span id="rvx-needle">N</span></button>
       <button id="rvx-view" type="button" title="거리 높이 / 하늘에서 보기"></button>
       <button id="rvx-time" type="button" title="시간대 바꾸기"></button>
+      <button id="rvx-season" type="button" title="계절 바꾸기 (나뭇잎)"></button>
       <button id="rvx-q" type="button" title="화질 바꾸기"></button>
       <button id="rvx-real" type="button" title="실제 건물 사진 / 그린 건물 바꾸기" hidden></button>
     </div>
@@ -114,6 +116,14 @@ function buildUI() {
 
   $('rvx-back').onclick = close;
   $('rvx-time').onclick = () => setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
+  $('rvx-season').onclick = () => {
+    // 자동(오늘 날짜) → 봄 → 여름 → 가을 → 겨울 → 자동
+    const i = SEASON_ORDER.indexOf(S.seasonPick);
+    S.seasonPick = SEASON_ORDER[(i + 1) % SEASON_ORDER.length];
+    try { if (S.seasonPick === 'auto') localStorage.removeItem('rv-season'); else localStorage.setItem('rv-season', S.seasonPick); } catch (e) { /* 무시 */ }
+    setSeason(seasonNow());
+    toast(S.seasonPick === 'auto' ? `계절: 오늘 날짜대로 (${SEASONS[S.O.season]})` : `계절: ${SEASONS[S.O.season]}`);
+  };
   $('rvx-q').onclick = () => {
     const k = Object.keys(QUALITY);
     S.qUser = true;
@@ -313,9 +323,15 @@ function initRenderer() {
   const sky = new Sky();
   sky.scale.setScalar(3000);
   sky.renderOrder = -20; // 하늘을 맨 먼저 (바닥은 깊이를 쓰지 않으니까)
+  // 보이는 하늘: 원래 셰이더는 너무 밝고 파래서 색 보정을 거치면 청록빛이 돼요. 밝기와 채도를 조금 눌러요
+  sky.material.uniforms.skyGain = { value: 1 };
+  sky.material.uniforms.skySat = { value: 1 };
+  sky.material.fragmentShader = sky.material.fragmentShader
+    .replace('uniform float showSunDisc;', 'uniform float showSunDisc;\nuniform float skyGain;\nuniform float skySat;')
+    .replace('gl_FragColor = vec4( texColor, 1.0 );', 'texColor = mix( vec3( dot( texColor, vec3( 0.2126, 0.7152, 0.0722 ) ) ), texColor, skySat ) * skyGain;\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );');
   scene.add(sky);
-  const envScene = new THREE.Scene();
-  const envSky = new Sky(); envSky.scale.setScalar(1000); envScene.add(envSky);
+  // 반사·주변광: 해 원반 없는 하늘 + 건물 띠 + 땅 (rv/env.js)
+  const env = makeEnv();
   const pmrem = new THREE.PMREMGenerator(renderer);
 
   const hemi = new THREE.HemisphereLight('#dfe9f5', '#6b6153', 1);
@@ -399,9 +415,12 @@ function initRenderer() {
     sigOff: lampMat('#1a1d1f'),
     sigLamp: { r: [lampMat('#300'), lampMat('#300')], y: [lampMat('#320'), lampMat('#320')], g: [lampMat('#031'), lampMat('#031')] },
     pedLamp: { r: [lampMat('#300'), lampMat('#300')], g: [lampMat('#031'), lampMat('#031')] },
-    carPaint: new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }),
+    carPaint: new THREE.MeshPhysicalMaterial({ color: '#ffffff', ...CAR_PAINT }),
     // 유리(창·라이트)와 바퀴·그릴·번호판은 모델에 칠한 정점 색을 써요
-    carGlass: new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, metalness: 0.6, roughness: 0.08, clearcoat: 1 }),
+    carGlass: new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, ...CAR_GLASS }),
+    // 차 밑 그림자
+    // (투명 목록이 아니라 불투명 목록에서 바닥 깊이판(renderOrder 50)보다 먼저 섞어 그려요. 차도는 y=0 보다 낮아서 투명 목록이면 가려져요)
+    carShadow: shadowBlobMat(),
     carTire: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }),
     // 길가 소품(정점 색), 맨홀(찻길 위에 살짝 띄움), 현관 계단, 검은 쇠 난간
     prop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0.25 }),
@@ -418,7 +437,7 @@ function initRenderer() {
   // 가게 간판 (카메라 근처 실제 가게 이름)
   const signs = new SignBoard();
   scene.add(signs.mesh);
-  R = { cursor, renderer, scene, camera, sky, envSky, envScene, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
+  R = { cursor, renderer, scene, camera, sky, env, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
   R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop]);
   roadWear(M.asphalt); roadWear(M.flush);
@@ -492,16 +511,17 @@ function setQuality(k, auto = false) {
 function setTime(k) {
   S.timeKey = k;
   const T = TIMES[k];
-  const { renderer, scene, sky, envSky, sun, hemi, stars, M } = R;
+  const { renderer, scene, sky, sun, hemi, stars, M } = R;
   const phi = THREE.MathUtils.degToRad(90 - T.elev), th = THREE.MathUtils.degToRad(180 - T.az); // 나침반 방위(0=북) → three 좌표(북=-z)
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, th);
   R.sunDir = sunDir;
-  for (const s of [sky, envSky]) {
-    const u = s.material.uniforms;
+  {
+    const u = sky.material.uniforms;
     u.turbidity.value = T.turb; u.rayleigh.value = T.ray; u.mieCoefficient.value = T.mie; u.mieDirectionalG.value = T.g;
     u.sunPosition.value.copy(sunDir);
     // 뭉게구름: 덮는 정도·두께·크기
     u.cloudCoverage.value = T.cloud[0]; u.cloudDensity.value = T.cloud[1]; u.cloudScale.value = T.cloud[2]; u.cloudElevation.value = 0.55;
+    u.skyGain.value = T.skyGain || 1; u.skySat.value = T.skySat || 1;
   }
   const night = T.night;
   sky.visible = k !== 'night';
@@ -511,8 +531,7 @@ function setTime(k) {
   renderer.toneMappingExposure = T.exp;
   sun.color.set(T.sunColor); sun.intensity = T.sun;
   hemi.intensity = T.hemi;
-  hemi.color.set(k === 'night' ? '#4a5a8a' : k === 'sunset' ? '#f2c7a6' : '#dfe9f5');
-  hemi.groundColor.set(k === 'night' ? '#2b2a30' : '#6b6153');
+  hemi.color.set(T.hemiC[0]); hemi.groundColor.set(T.hemiC[1]);
   setFacadeTime(k);
   M.lmGlass.emissiveIntensity = night >= 1 ? 0.8 : night * 0.3;
   M.lamp.emissiveIntensity = night >= 1 ? 4 : 0;
@@ -525,7 +544,10 @@ function setTime(k) {
   if (k === 'night') {
     const es = new THREE.Scene(); es.background = new THREE.Color('#1a2238');
     R.envRT = R.pmrem.fromScene(es, 0.04);
-  } else R.envRT = R.pmrem.fromScene(R.envScene, 0.02);
+  } else {
+    R.env.set(k, sunDir);
+    R.envRT = R.pmrem.fromScene(R.env.scene, 0.02);
+  }
   scene.environment = R.envRT.texture;
   scene.environmentIntensity = T.env;
   if (S.real) S.real.setTime(k);
@@ -600,7 +622,7 @@ function loadTile(t) {
       const data = decodeTile(buf, WANT);
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
-      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; S.nearDirty = true;
+      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; S.nearDirty = true;
       S.signT = 0; S.signForce = true;
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
@@ -773,12 +795,27 @@ function swing(model, ph) {
 
 /* ---------- 열기/닫기 ---------- */
 const R_TEX = {};
-// 계절: 겨울엔 잎 대신 잔가지 그림
+const SEASONS = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' };
+const SEASON_ORDER = ['auto', 'spring', 'summer', 'autumn', 'winter'];
+// 고른 계절 (주소의 ?season= 이 먼저, 그다음 저장해 둔 것, 없으면 오늘 날짜대로)
+S.seasonPick = (() => {
+  const q = new URLSearchParams(location.search).get('season');
+  if (q && SEASONS[q]) return q;
+  try { const v = localStorage.getItem('rv-season'); if (v && SEASONS[v]) return v; } catch (e) { /* 무시 */ }
+  return 'auto';
+})();
+function seasonNow() { return S.seasonPick === 'auto' ? seasonAt(S.sel.lngLat[1]) : S.seasonPick; }
+// 계절: 겨울엔 잎 대신 잔가지 그림. 이미 만든 나무도 잎 색을 다시 칠해요
 function setSeason(k) {
   const M = R.M;
+  const changed = S.O.season !== k;
+  S.O.season = k;
   if (k === 'winter' && !R_TEX.twigs) R_TEX.twigs = TX.twigs();
   const map = k === 'winter' ? R_TEX.twigs : R_TEX.leaves;
   if (M.leaf.map !== map) { M.leaf.map = map; M.leaf.alphaTest = k === 'winter' ? 0.3 : 0.42; M.leaf.needsUpdate = true; }
+  if (changed) for (const e of S.tiles.values()) if (e.crowns) recolorCrowns(e.crowns, k);
+  const b = $('rvx-season');
+  if (b) b.textContent = SEASONS[k];
 }
 
 let mapState = null, marker = null, miniHandler = null;
@@ -796,8 +833,7 @@ async function open(sel) {
   S.O = makeOrigin(sel.lngLat);
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
   S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
-  S.O.season = seasonAt(sel.lngLat[1]);
-  setSeason(S.O.season);
+  setSeason(seasonNow());
   S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
   S.lms = buildLandmarks(toLocal, R.M);
@@ -1130,7 +1166,8 @@ function nearPool() {
   R.nearCars = parkedCarGeoms().near.map((g) => {
     const body = new THREE.InstancedMesh(g.body, R.M.carPaint, NEAR_CAP);
     body.setColorAt(0, NC.col.set('#ffffff'));
-    const parts = [body, new THREE.InstancedMesh(g.glassLit, R.M.carGlass, NEAR_CAP), new THREE.InstancedMesh(g.trim, R.M.carTire, NEAR_CAP)];
+    const parts = [body, new THREE.InstancedMesh(g.glassLit, R.M.carGlass, NEAR_CAP), new THREE.InstancedMesh(g.trim, R.M.carTire, NEAR_CAP), new THREE.InstancedMesh(g.blob, R.M.carShadow, NEAR_CAP)];
+    parts[3].renderOrder = 10;
     for (const m of parts) {
       if (m !== body) m.instanceMatrix = body.instanceMatrix;
       m.frustumCulled = false; m.count = 0; m.visible = false; m.receiveShadow = true;

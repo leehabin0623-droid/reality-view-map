@@ -14,7 +14,7 @@ export const CAR_TYPES = [
     yb: [[-2.35, 0.4], [-2.15, 0.27], [2.1, 0.27], [2.35, 0.36]],
     belt: [[-2.35, 0.86], [-2.15, 0.94], [-1.75, 0.97], [1.05, 0.96], [2.05, 0.84], [2.35, 0.74]],
     top: [[-2.35, 0.88], [-2.15, 0.98], [-1.75, 1.0], [-0.75, 1.43], [0.25, 1.45], [1.05, 0.98], [2.05, 0.86], [2.35, 0.76]],
-    hw: [[-2.35, 0.76], [-2.28, 0.86], [-2.13, 0.9], [2.13, 0.9], [2.28, 0.86], [2.35, 0.74]]
+    hw: [[-2.35, 0.64], [-2.3, 0.75], [-2.2, 0.835], [-2.0, 0.885], [-1.6, 0.9], [1.7, 0.9], [2.05, 0.882], [2.22, 0.825], [2.31, 0.74], [2.35, 0.62]]
   },
   { // 해치백 (작은 차)
     L: 4.1, rw: 0.31, tw: 0.2, track: 0.75, Ra: 0.4, axles: [1.25, -1.3], roofW: 0.64,
@@ -22,7 +22,7 @@ export const CAR_TYPES = [
     yb: [[-2.05, 0.36], [-1.9, 0.26], [1.85, 0.26], [2.05, 0.36]],
     belt: [[-2.05, 0.95], [-1.95, 0.99], [0.95, 0.97], [1.85, 0.86], [2.05, 0.76]],
     top: [[-2.05, 1.0], [-1.97, 1.32], [-1.7, 1.5], [0.15, 1.5], [0.95, 0.99], [1.85, 0.88], [2.05, 0.78]],
-    hw: [[-2.05, 0.76], [-1.98, 0.84], [-1.85, 0.87], [1.85, 0.87], [1.98, 0.84], [2.05, 0.72]]
+    hw: [[-2.05, 0.64], [-2.0, 0.74], [-1.9, 0.815], [-1.7, 0.86], [-1.4, 0.87], [1.5, 0.87], [1.8, 0.852], [1.95, 0.795], [2.02, 0.71], [2.05, 0.6]]
   },
   { // SUV
     L: 4.75, rw: 0.37, tw: 0.24, track: 0.8, Ra: 0.46, axles: [1.42, -1.42], roofW: 0.7,
@@ -30,7 +30,7 @@ export const CAR_TYPES = [
     yb: [[-2.375, 0.48], [-2.2, 0.36], [2.15, 0.36], [2.375, 0.48]],
     belt: [[-2.375, 1.06], [-2.25, 1.1], [1.25, 1.1], [2.1, 1.02], [2.375, 0.94]],
     top: [[-2.375, 1.12], [-2.3, 1.45], [-2.1, 1.7], [0.4, 1.72], [1.25, 1.13], [2.1, 1.04], [2.375, 0.96]],
-    hw: [[-2.375, 0.82], [-2.3, 0.9], [-2.15, 0.94], [2.15, 0.94], [2.3, 0.9], [2.375, 0.8]]
+    hw: [[-2.375, 0.72], [-2.32, 0.83], [-2.2, 0.9], [-1.95, 0.935], [-1.6, 0.94], [1.7, 0.94], [2.05, 0.925], [2.25, 0.865], [2.34, 0.78], [2.375, 0.68]]
   }
 ];
 
@@ -85,8 +85,8 @@ function hull(T, near) {
   const L2 = T.L / 2;
   // 단면 위치: 앞뒤 끝은 둥글게, 유리 경계마다, 바퀴 휠하우스 둘레는 촘촘히
   let xs = near
-    ? [-L2, -L2 + 0.07, -L2 + 0.22, L2 - 0.22, L2 - 0.07, L2, T.cowl, (T.cowl + T.roofF) / 2, T.roofF, T.roofR, (T.roofR + T.deck) / 2, T.deck, T.bp - 0.05, T.bp + 0.05, T.side[0], T.side[1]]
-    : [-L2, -L2 + 0.15, T.deck, T.roofR, T.roofF, T.cowl, L2 - 0.15, L2];
+    ? [-L2, -L2 + 0.04, -L2 + 0.1, -L2 + 0.2, -L2 + 0.38, L2 - 0.38, L2 - 0.2, L2 - 0.1, L2 - 0.04, L2, T.cowl, (T.cowl + T.roofF) / 2, T.roofF, T.roofR, (T.roofR + T.deck) / 2, T.deck, T.bp - 0.05, T.bp + 0.05, T.side[0], T.side[1]]
+    : [-L2, -L2 + 0.12, -L2 + 0.35, T.deck, T.roofR, T.roofF, T.cowl, L2 - 0.35, L2 - 0.12, L2];
   if (near) for (const ax of T.axles) for (let i = -3; i <= 3; i++) xs.push(ax + (T.Ra * i) / 3);
   xs.sort((a, b) => a - b);
   const st = [];
@@ -103,13 +103,14 @@ function hull(T, near) {
     const hw = tab(T.hw, x), yb = tab(T.yb, x), belt = tab(T.belt, x);
     const top = Math.max(tab(T.top, x), belt + 0.02), gh = top - belt, k = Math.min(1, gh / 0.3);
     const ay = near ? archAt(x) : -1, arch = ay > 0;
-    const y4 = belt - 0.1;
-    const p2 = arch ? [hw - 0.015, ay] : [hw - 0.02, yb + 0.07];
+    const y4 = belt - 0.09;
+    // 옆면은 가운데가 가장 볼록하고 아래(문턱)와 위(어깨)로 갈수록 안쪽으로 둥글게 말려요
+    const p2 = arch ? [hw - 0.03, ay] : [hw - 0.07, yb + 0.06];
     const P = [[0, yb]];
-    if (near) P.push(arch ? [hw - 0.27, ay] : [hw - 0.12, yb]);
+    if (near) P.push(arch ? [hw - 0.28, ay] : [hw - 0.16, yb]);
     P.push(p2);
-    if (near) P.push([hw - 0.012, Math.min(Math.max(p2[1] + 0.05, yb + 0.24), y4 - 0.03)]);
-    P.push([hw, y4], [hw - 0.045, belt]);
+    if (near) P.push([hw, Math.min(Math.max(p2[1] + 0.05, yb + 0.26), y4 - 0.03)]);
+    P.push([hw - 0.012, y4], [hw - 0.07, belt]);
     if (near) P.push([mix(hw - 0.06, T.roofW + 0.04, k), belt + 0.86 * gh]);
     P.push([mix(hw - 0.1, T.roofW - 0.05, k), belt + 0.97 * gh], [0, top + 0.025]);
     return { P, arch };
@@ -193,7 +194,10 @@ function hull(T, near) {
   }
   const trimG = trim.i.length ? mergeGeometries([trim.geo(), ...wheelParts]) : mergeGeometries(wheelParts);
   const glassG = glass.geo();
-  return { body: body.geo(), glass: glassG, glassLit: mergeGeometries([glassG, headG, tailG]), trim: trimG, head: headG, tail: tailG };
+  // 차 밑 그림자 (바닥에 붙은 부드러운 어두운 판)
+  const blob = new THREE.PlaneGeometry(T.L + 0.7, tab(T.hw, 0) * 2 + 0.7);
+  blob.rotateX(-Math.PI / 2); blob.translate(0, 0.02, 0);
+  return { body: body.geo(), glass: glassG, glassLit: mergeGeometries([glassG, headG, tailG]), trim: trimG, head: headG, tail: tailG, blob };
 }
 
 let cache = null;

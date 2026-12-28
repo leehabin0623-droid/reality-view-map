@@ -11,7 +11,7 @@ const PAL = [
   ['#d9d6cf', '#c9c5bc', '#e4e1da', '#b9b6af', '#cfc8bb', '#a9adb1'],
   ['#eeebe4', '#f3f0ea', '#e6e2d8', '#ece6dc'],
   ['#b5715a', '#a8664f', '#c9a07c', '#d8c2a2', '#8f5a46', '#c4b29a', '#e0d8cc'],
-  ['#9c4b37', '#8a4534', '#a65a43', '#7d3f30', '#b06b52', '#94553f', '#6f4a3c'],
+  ['#8e3f2c', '#7c3a2b', '#9a4a35', '#6e3326', '#a35a42', '#874431', '#5e3a2f', '#93503b'],
   ['#e8dcc6', '#efe6d6', '#e2d2b8', '#d9cdb8', '#f1ebe0', '#e5d6c3', '#d7c3a6'],
   ['#cfc3ad', '#c2b59c', '#d8cdb8', '#b8ad98', '#a59e93'],
   ['#d6d3cd', '#c7c9cc', '#e0dcd2', '#b7b2a8', '#cdd2d6', '#a8acb0']
@@ -214,7 +214,7 @@ vec3 fWall(int m, vec2 p, vec3 base, float sd, float fw, inout float H, inout fl
   if (m >= 1 && m <= 4) {
     // 줄눈 있는 무늬: 벽돌, 타일, 돌, 패널. bs: 한 장 크기(m), jw: 줄눈 폭(m), sh: 줄마다 어긋남
     vec2 bs = m == 1 ? vec2(0.225, 0.075) : m == 2 ? vec2(0.24, 0.065) : m == 3 ? vec2(0.9, 0.42) : vec2(1.2, 0.6);
-    float jw = m == 1 ? 0.011 : m == 2 ? 0.009 : m == 3 ? 0.008 : 0.012;
+    float jw = m == 1 ? 0.0055 : m == 2 ? 0.006 : m == 3 ? 0.006 : 0.008;
     float sh = m == 1 || m == 2 ? 0.5 : m == 3 ? 0.37 : 0.0;
     vec2 q = p / bs;
     float row = floor(q.y);
@@ -225,9 +225,9 @@ vec3 fWall(int m, vec2 p, vec3 base, float sd, float fw, inout float H, inout fl
     float dj = min(min(f.x, 1.0 - f.x) * bs.x, min(f.y, 1.0 - f.y) * bs.y);
     float inB = smoothstep(jw - fw, jw + fw, dj);
     float v = fh2(id + sd * 31.0);
-    vec3 bc = m == 1 ? base * (0.8 + 0.34 * v) : m == 2 ? base * (0.92 + 0.14 * v) : m == 3 ? base * (0.9 + 0.16 * v) * (0.94 + 0.12 * fnoise(p * 3.0)) : base * (0.95 + 0.08 * v);
-    vec3 mort = m == 1 ? vec3(0.55, 0.53, 0.5) : m == 2 ? base * 0.75 + 0.15 : m == 3 ? base * 0.7 : base * 0.72;
-    float jf = jw / min(bs.x, bs.y) * 2.0; // 줄눈이 차지하는 비율 (평균 색용)
+    vec3 bc = m == 1 ? base * (0.72 + 0.5 * v) * mix(vec3(1.0), vec3(0.9, 1.05, 1.12), step(0.86, fh2(id * 1.7 + sd))) : m == 2 ? base * (0.92 + 0.14 * v) : m == 3 ? base * (0.9 + 0.16 * v) * (0.94 + 0.12 * fnoise(p * 3.0)) : base * (0.95 + 0.08 * v);
+    vec3 mort = m == 1 ? vec3(0.3, 0.28, 0.25) : m == 2 ? base * 0.75 + 0.15 : m == 3 ? base * 0.7 : base * 0.72;
+    float jf = 2.0 * jw / bs.y + 2.0 * jw / bs.x; // 줄눈이 차지하는 비율 (평균 색용)
     vec3 avg = mix(base, mort, jf);
     c = mix(mix(mort, bc, inB), avg, aa);
     H = mix(inB, 0.5, aa);

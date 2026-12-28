@@ -6,19 +6,46 @@ import { carGeoms } from './cars.js?v=18';
 const shared = {};
 const mats = {};
 function m(key, make) { return mats[key] || (mats[key] = make()); }
+// 차 도장: 색 바탕(살짝 금속) 위에 맑은 투명 코팅이 하늘과 건물을 또렷하게 비춰요. 유리는 짙고, 비스듬히 볼수록 많이 비쳐요
+export const CAR_PAINT = { metalness: 0.12, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.035 };
+export const CAR_GLASS = { metalness: 0.0, roughness: 0.04, clearcoat: 0.6, clearcoatRoughness: 0.02 };
+let _blob = null, _blobM = null;
+/** 차 밑 그림자 재질: 깊이는 안 쓰고 알파로 섞어요 (불투명 목록에서 그리도록 transparent 는 끔) */
+export function shadowBlobMat() {
+  return _blobM || (_blobM = new THREE.MeshBasicMaterial({
+    color: '#000000', alphaMap: blobTex(), depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+  }));
+}
+// 흰 무늬 = 진한 곳 (alphaMap 은 초록 채널을 써요)
+function blobTex() {
+  if (_blob) return _blob;
+  const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 128, 64);
+  // 판 크기는 차보다 사방 35cm 크고, 진한 곳은 차 바닥 크기만큼
+  g.filter = 'blur(5px)'; g.fillStyle = 'rgb(190,190,190)';
+  g.beginPath(); g.roundRect(11, 9, 106, 46, 12); g.fill();
+  g.filter = 'blur(3px)'; g.fillStyle = 'rgba(255,255,255,0.5)';
+  g.beginPath(); g.roundRect(18, 14, 92, 36, 8); g.fill();
+  _blob = new THREE.CanvasTexture(c);
+  return _blob;
+}
 
 export function makeCar(color = '#f4f5f6', player = false, type = (Math.random() * 3) | 0) {
   const p = carGeoms().near[type];
   const g = new THREE.Group();
-  const paint = m('paint' + color, () => new THREE.MeshPhysicalMaterial({ color, metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }));
-  const glassM = m('glass', () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, metalness: 0.6, roughness: 0.08, clearcoat: 1 }));
+  const paint = m('paint' + color, () => new THREE.MeshPhysicalMaterial({ color, ...CAR_PAINT }));
+  const glassM = m('glass', () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, ...CAR_GLASS }));
+  const blobM = shadowBlobMat();
   const trimM = m('trim', () => new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }));
   const headM = m('head', () => new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#eaf4ff', emissiveIntensity: 1.5 }));
   const tailM = m('tail', () => new THREE.MeshStandardMaterial({ color: '#7a0d10', emissive: '#ff1a1a', emissiveIntensity: 1.2 }));
   const b = new THREE.Mesh(p.body, paint); b.castShadow = true; g.add(b);
   g.add(new THREE.Mesh(p.glass, glassM));
   const t = new THREE.Mesh(p.trim, trimM); t.castShadow = true; g.add(t);
-  g.add(new THREE.Mesh(p.head, headM), new THREE.Mesh(p.tail, tailM));
+  const sh = new THREE.Mesh(p.blob, blobM); sh.renderOrder = 10;
+  g.add(new THREE.Mesh(p.head, headM), new THREE.Mesh(p.tail, tailM), sh);
   g.userData = { headM, tailM };
   if (player) {
     // 바닥 표시(내 차 주변의 은은한 원)
@@ -176,8 +203,8 @@ function conifer(R, h, r) {
 export function treeGeoms() {
   if (shared.tree) return shared.tree;
   const R = rnd(4242);
-  const street = { h0: 2.7, r0: 0.15, levels: 3, fork0: 3, fork3: 0.35, tilt: [0.55, 0.5, 0.6], lenK: 0.72, radK: 0.95, upward: 0.28, leafPerTip: 4, leafSize: 1.45, leader: true };
-  const park = { h0: 2.0, r0: 0.2, levels: 3, fork0: 3, fork3: 0.45, tilt: [0.8, 0.62, 0.6], lenK: 0.78, radK: 0.95, upward: 0.14, leafPerTip: 5, leafSize: 1.6, leader: false };
+  const street = { h0: 2.7, r0: 0.15, levels: 4, fork0: 3, fork3: 0.3, tilt: [0.55, 0.5, 0.55, 0.6], lenK: 0.74, radK: 0.95, upward: 0.26, leafPerTip: 3, leafSize: 1.25, leader: true };
+  const park = { h0: 2.0, r0: 0.2, levels: 4, fork0: 3, fork3: 0.4, tilt: [0.8, 0.62, 0.6, 0.6], lenK: 0.78, radK: 0.95, upward: 0.14, leafPerTip: 3, leafSize: 1.35, leader: false };
   shared.tree = {
     street: [0, 1, 2].map((i) => branchTree(R, { ...street, h0: street.h0 * (0.9 + i * 0.1), fork0: 3 - (i === 2 ? 1 : 0) })),
     park: [0, 1].map((i) => branchTree(R, { ...park, h0: park.h0 * (0.9 + i * 0.25) })),

@@ -427,7 +427,7 @@ export function buildStreets(lines, B, ctx) {
           if (!(sd > 0 ? q.mR : q.mL) && !nearCluster(L, s, 5)) {
             const e = sd > 0 ? q.eR : q.eL;
             const c = sd * (e + 1.05), p = off(q, c);
-            if (!onRoad(p[0], p[1], 0.5) && !inBld(p[0], p[1])) out.trees.push([p[0], p[1], 0.8 + R() * 0.4, q, c]);
+            if (!onRoad(p[0], p[1], 0.5) && !inBld(p[0], p[1])) out.trees.push([p[0], p[1], homeTrees ? 1.15 + R() * 0.45 : 0.85 + R() * 0.4, q, c]);
           }
           s += homeTrees ? 7.5 + R() * 5 : 11 + R() * 3.5;
         }

@@ -26,7 +26,7 @@ function noise(g, w, h, base, amp, n, r, seed) {
 export function asphalt() { // 12m 마다 반복: 잔골재 + 은은한 얼룩 + 가는 균열
   const S = 1024;
   const [c, g] = canvas(S);
-  g.fillStyle = '#55595d'; g.fillRect(0, 0, S, S);
+  g.fillStyle = '#6a6c6e'; g.fillRect(0, 0, S, S);
   const R = rnd(7);
   // 큰 얼룩 (부드럽게, 이어지도록 가장자리 너머까지 복사)
   const blob = (x, y, r, col) => {
@@ -205,24 +205,27 @@ export function leaves() {
   return t;
 }
 
-/* 겨울 나무 카드: 잎 없이 잔가지만 (갈라지며 가늘어지는 선) */
+/* 겨울 나무 카드: 잎 없이 잔가지만. 가늘고 촘촘하게 갈라져서 멀리서는 엷은 그물처럼 보여요 */
 export function twigs() {
   const [c, g] = canvas(256);
   const R = rnd(4711);
   g.clearRect(0, 0, 256, 256);
   g.lineCap = 'round';
   const br = (x, y, a, len, w, d) => {
-    const nx = x + Math.cos(a) * len, ny = y + Math.sin(a) * len;
-    g.strokeStyle = `hsl(25,${14 + R() * 10}%,${18 + R() * 14}%)`;
+    // 살짝 굽은 두 마디
+    const mx = x + Math.cos(a) * len * 0.5, my = y + Math.sin(a) * len * 0.5;
+    const a2 = a + (R() - 0.5) * 0.5;
+    const nx = mx + Math.cos(a2) * len * 0.5, ny = my + Math.sin(a2) * len * 0.5;
+    g.strokeStyle = `hsl(${20 + R() * 15},${8 + R() * 8}%,${30 + R() * 16}%)`;
     g.lineWidth = w;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
-    if (d <= 0 || w < 1.4) return;
-    const n = 2 + (R() < 0.35 ? 1 : 0);
-    for (let i = 0; i < n; i++) br(nx, ny, a + (R() - 0.5) * 1.3, len * (0.62 + R() * 0.2), w * 0.66, d - 1);
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(mx, my, nx, ny); g.stroke();
+    if (d <= 0 || w < 0.7) return;
+    const n = 2 + (R() < 0.45 ? 1 : 0);
+    for (let i = 0; i < n; i++) br(nx, ny, a2 + (R() - 0.5) * 1.2, len * (0.6 + R() * 0.2), w * 0.68, d - 1);
   };
-  for (let k = 0; k < 6; k++) {
-    const a = (k / 6) * Math.PI * 2 + R() * 0.6;
-    br(128, 128, a, 34 + R() * 12, 6.5, 5);
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + R() * 0.5;
+    br(128, 128, a, 26 + R() * 10, 3.2, 6);
   }
   const t = tex(c, true, false);
   t.premultiplyAlpha = false;
@@ -259,3 +262,4 @@ export function granite() {
   g.fillRect(0, 0, 3, 64); // 1m 마다 이음매
   return tex(c);
 }
+

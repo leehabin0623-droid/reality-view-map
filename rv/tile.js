@@ -51,6 +51,33 @@ const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작
 /**
  * @returns {{group:THREE.Group, lines:Array, names:Array, lamps:Array}}
  */
+/** 잎 색: 계절·지역·늘푸른나무 여부와 나무마다 고정된 난수 세 개(rr)로 */
+export function leafColor(season, east, ever, rr, c = new THREE.Color()) {
+  const [r, a, b] = rr;
+  if (ever) return c.setHSL(0.3 + r * 0.06, 0.35 + a * 0.15, 0.36 + b * 0.1);
+  if (season === 'winter') return c.setHSL(0.07, 0.06 + r * 0.06, 0.62 + a * 0.16);
+  if (season === 'autumn') {
+    // 노랑·주황·갈색·아직 푸른 잎이 섞인 가을
+    if (r < 0.5) return c.setHSL(0.11 + a * 0.025, 0.9, 0.56 + b * 0.12);
+    if (r < 0.8) return c.setHSL(0.078 + a * 0.02, 0.85, 0.52 + b * 0.1);
+    if (r < 0.93) return c.setHSL(0.055 + a * 0.02, 0.7, 0.44 + b * 0.08);
+    return c.setHSL(0.15 + a * 0.04, 0.6, 0.5 + b * 0.1);
+  }
+  if (season === 'spring') return east && r < 0.22 ? c.setHSL(0.95 + a * 0.04, 0.4, 0.88) : c.setHSL(0.2 + a * 0.06, 0.6 + b * 0.15, 0.62 + r * 0.12);
+  return c.setHSL(0.22 + r * 0.08, 0.45 + a * 0.2, 0.46 + b * 0.16);
+}
+
+/** 이미 만든 나무 잎 색을 다른 계절로 다시 칠하기 */
+export function recolorCrowns(crowns, season) {
+  const c = new THREE.Color();
+  for (const m of crowns) {
+    const L = m.userData.leaf;
+    if (!L || L.ever) continue;
+    L.rs.forEach((rr, i) => m.setColorAt(i, leafColor(season, L.east, false, rr, c)));
+    m.instanceColor.needsUpdate = true;
+  }
+}
+
 export function buildTile(data, tz, tx, ty, O, M) {
   const n = 2 ** tz;
   const sc = O.Ck / (n * E);
@@ -468,6 +495,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
     return [...m.values()];
   };
   // 나무: 가지 친 나무 모양 여러 가지 + 늘푸른나무. 잎 색은 오늘 계절대로 (O.season)
+  const crowns = [];
   if (trees.length) {
     const tg = treeGeoms();
     const season = O.season || 'summer';
@@ -481,24 +509,18 @@ export function buildTile(data, tz, tx, ty, O, M) {
       else k = Math.floor(r * 3);
       kinds[k].list.push(t);
     });
-    const leafColor = (ever) => {
-      const c = new THREE.Color();
-      const r = R();
-      if (ever) return c.setHSL(0.3 + r * 0.06, 0.35 + R() * 0.15, 0.36 + R() * 0.1);
-      if (season === 'winter') return c.setHSL(0.08, 0.05 + r * 0.08, 0.78 + R() * 0.2);
-      if (season === 'autumn') return r < 0.4 ? c.setHSL(0.125 + R() * 0.03, 0.8, 0.62 + R() * 0.14) : r < 0.75 ? c.setHSL(0.06 + R() * 0.03, 0.75, 0.55 + R() * 0.1) : c.setHSL(0.02 + R() * 0.02, 0.55, 0.45 + R() * 0.1);
-      if (season === 'spring') return east && r < 0.22 ? c.setHSL(0.95 + R() * 0.04, 0.4, 0.88) : c.setHSL(0.2 + R() * 0.06, 0.6 + R() * 0.15, 0.68 + R() * 0.14);
-      return c.setHSL(0.22 + r * 0.08, 0.45 + R() * 0.2, 0.52 + R() * 0.2);
-    };
     kinds.forEach(({ g, list: all }) => {
       if (!all.length) return;
       for (const list of byChunk(all, (t) => t)) {
         const its = list.map(([x, z, k]) => {
           q.setFromAxisAngle(up, R() * 6.28);
-          return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), leafColor(g.evergreen)];
+          return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), [R(), R(), R()]];
         });
         inst(g.trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
-        inst(g.crown, g.evergreen ? M.leafEver : M.leaf, its, ([m], o) => o.copy(m), { colors: ([, c]) => c, kind: 'tree' });
+        const cm = inst(g.crown, g.evergreen ? M.leafEver : M.leaf, its, ([m], o) => o.copy(m), { colors: ([, rr], o) => leafColor(season, east, g.evergreen, rr, o), kind: 'tree' });
+        // 계절을 바꾸면 이 난수로 잎 색을 다시 칠해요 (recolorCrowns)
+        cm.userData.leaf = { ever: !!g.evergreen, east, rs: its.map(([, rr]) => rr) };
+        crowns.push(cm);
       }
     });
   }
@@ -566,10 +588,11 @@ export function buildTile(data, tz, tx, ty, O, M) {
         const body = inst(g.body, M.carPaint, list, setC, { colors: ([, , , , h], c) => c.set(PARK_COLORS[h % PARK_COLORS.length]), kind: 'car' });
         if (!body) return;
         // 유리·바퀴는 차체와 같은 위치 버퍼를 함께 써요 (가까운 차를 숨길 때 한 번만 고치면 돼요)
-        for (const [geo, mat] of [[g.glassLit, M.carGlass], [g.trim, M.carTire]]) {
+        for (const [geo, mat] of [[g.glassLit, M.carGlass], [g.trim, M.carTire], [g.blob, M.carShadow]]) {
           const im = new THREE.InstancedMesh(geo, mat, list.length);
           im.instanceMatrix = body.instanceMatrix; im.boundingSphere = body.boundingSphere;
-          im.castShadow = false; im.receiveShadow = true; group.add(im);
+          im.castShadow = false; im.receiveShadow = mat !== M.carShadow; group.add(im);
+          if (mat === M.carShadow) im.renderOrder = 10;
           chunks.push({ mesh: im, x: body.boundingSphere.center.x, z: body.boundingSphere.center.z, r: body.boundingSphere.radius, kind: 'car', cast: false });
         }
         list.forEach(([x, y, z, yaw, h], i) => parked.push({ x, y, z, yaw, t, color: PARK_COLORS[h % PARK_COLORS.length], mesh: body, i }));
@@ -598,5 +621,5 @@ export function buildTile(data, tz, tx, ty, O, M) {
   }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
   const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]).concat(st.utils.map(([x, z, a]) => [x - Math.sin(a) * 1.1, z - Math.cos(a) * 1.1]));
-  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs, parked };
+  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs, parked, crowns };
 }
