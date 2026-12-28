@@ -13,15 +13,26 @@ function tex(c, srgb = true, rep = true) {
   return t;
 }
 
+// 바탕색 위에 밝고 어두운 작은 네모 n개. 캔버스 명령으로 수만 번 그리면 느려서(하빈님 PC에서 질감 전체 약 1초)
+// 픽셀에 직접 섞어요. 난수 순서·크기·겹침 비율(가장자리 부분 칠)이 캔버스와 같아서 무늬도 같아요
 function noise(g, w, h, base, amp, n, r, seed) {
   const R = rnd(seed);
   g.fillStyle = base; g.fillRect(0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < n; i++) {
     const v = (R() - 0.5) * amp;
-    g.fillStyle = v > 0 ? `rgba(255,255,255,${v})` : `rgba(0,0,0,${-v})`;
     const s = r * (0.4 + R());
-    g.fillRect(R() * w, R() * h, s, s);
+    const x0 = R() * w, y0 = R() * h, x1 = Math.min(w, x0 + s), y1 = Math.min(h, y0 + s);
+    const a = Math.round(Math.abs(v) * 255) / 255, t = v > 0 ? 255 : 0; // 캔버스처럼 알파는 8비트
+    for (let y = Math.floor(y0); y < y1; y++) {
+      const cy = Math.min(y + 1, y1) - Math.max(y, y0);
+      for (let x = Math.floor(x0); x < x1; x++) {
+        const k = a * cy * (Math.min(x + 1, x1) - Math.max(x, x0)), p = (y * w + x) * 4;
+        d[p] += (t - d[p]) * k; d[p + 1] += (t - d[p + 1]) * k; d[p + 2] += (t - d[p + 2]) * k;
+      }
+    }
   }
+  g.putImageData(img, 0, 0);
 }
 
 export function asphalt() { // 12m 마다 반복: 잔골재 + 은은한 얼룩 + 가는 균열

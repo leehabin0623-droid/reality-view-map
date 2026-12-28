@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=22';
-import { decodeTile } from './rv/mvt.js?v=22';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=22';
-import { Y_ROAD } from './rv/streets.js?v=22';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=22';
-import * as TX from './rv/textures.js?v=22';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=22';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=22';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=22';
-import { SignBoard } from './rv/signs.js?v=22';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=22';
-import { makeEnv } from './rv/env.js?v=22';
+import { Post } from './rv/post.js?v=23';
+import { decodeTile } from './rv/mvt.js?v=23';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=23';
+import { Y_ROAD } from './rv/streets.js?v=23';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=23';
+import * as TX from './rv/textures.js?v=23';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=23';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=23';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=23';
+import { SignBoard } from './rv/signs.js?v=23';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=23';
+import { makeEnv } from './rv/env.js?v=23';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -526,7 +526,7 @@ function setQuality(k, auto = false) {
   syncButtons();
   // 보는 중에 화질을 바꾸면 새 셰이더를 미리 (멈추지 않게) 만드는 동안 그리기를 잠깐 쉬어요
   if (S.open && $('rvx-load').hidden) {
-    const busy = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileShadowFor(R.scene)]).catch(() => {});
+    const busy = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileShadowFor(R.scene)]).then(touchPrograms).catch(() => {});
     S.busy = busy;
     busy.then(() => { if (S.busy === busy) S.busy = null; });
   }
@@ -590,6 +590,7 @@ async function changeTime(k) {
       let p;
       try { p = Promise.all([compileFor(R.scene), compileShadowFor(R.scene)]); } finally { R.lampLights.forEach((l) => (l.visible = lit(S.timeKey))); }
       await p;
+      touchPrograms();
     } catch (e) { /* 그냥 바꿔요 */ }
     btn.disabled = false;
     if (sid !== session.id) return;
@@ -647,7 +648,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=22', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=23', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;
@@ -845,6 +846,14 @@ const SEED_VARIANTS = [
   'white|M|3200000|0', 'wire|L|0000000|0', 'wood|M|3200000|0', 'yellow|M|3200000|0',
 ];
 
+// 다 만들어진 셰이더의 '처음 쓸 때 확인'(오류 기록·uniform 위치 읽기)을 미리 해 둬요.
+// 이 확인은 그래픽 쪽과 한 번 주고받아야 해서, 첫 화면을 그리다가 하면 그동안 보낸 모양 데이터가 다 처리될 때까지 기다려요 (하빈님 PC 약 1초)
+function touchPrograms() {
+  for (const p of R.renderer.info.programs) {
+    try { if (p.isReady()) p.getUniforms(); } catch (e) { /* 그릴 때 다시 */ }
+  }
+}
+
 // 재질 텍스처를 그래픽 카드로 미리 올려 둬요 (처음 그릴 때 한꺼번에 올리면 멈춰요). 일꾼이 거리를 만드는 동안 조금씩
 function texturesOf(root) {
   const out = new Set();
@@ -954,6 +963,7 @@ function loadTile(t) {
       await Promise.all([compileFor(res.group), compileShadowFor(res.group)]);
       perf('compile', pt, { key: t.key });
       if (gone()) { disposeGroup(res.group); return; }
+      touchPrograms();
       pt = performance.now();
       entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; entry.litter = res.litter; S.nearDirty = true;
       S.signT = 0; S.signForce = true;
@@ -1233,7 +1243,7 @@ async function open(sel) {
   const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), compileFor(vp),
     compileShadowFor(R.scene), compileShadowFor(npcSamples()), compileShadowFor(vp)]).then(() => perf('warm', pt, { n: vp.children.length }));
   // 텍스처는 셰이더 준비가 끝난 뒤 올려요 (그래픽 쪽이 셰이더를 만드는 동안 올리면 그만큼 기다려요)
-  warm.then(() => preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid));
+  warm.then(() => { if (sid !== session.id) return; touchPrograms(); preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid); });
   if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
@@ -1256,7 +1266,7 @@ async function open(sel) {
   }
   // 그림자용 셰이더는 미리 만들 수 없어서, 덮개 뒤에서 한 번 그려 만들어 둬요
   pt = performance.now(); const p0 = PERF ? R.renderer.info.programs.length : 0;
-  applyCamera(); render();
+  touchPrograms(); applyCamera(); render();
   perf('prerender', pt, PERF ? { names: R.renderer.info.programs.slice(p0).map((p) => p.name || p.cacheKey.slice(0, 60)) } : undefined);
   await new Promise((r) => setTimeout(r, 0));
   if (sid !== session.id) return;
