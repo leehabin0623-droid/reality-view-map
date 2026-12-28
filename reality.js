@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=20';
-import { decodeTile } from './rv/mvt.js?v=20';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=20';
-import { Y_ROAD } from './rv/streets.js?v=20';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=20';
-import * as TX from './rv/textures.js?v=20';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=20';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=20';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=20';
-import { SignBoard } from './rv/signs.js?v=20';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=20';
-import { makeEnv } from './rv/env.js?v=20';
+import { Post } from './rv/post.js?v=21';
+import { decodeTile } from './rv/mvt.js?v=21';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=21';
+import { Y_ROAD } from './rv/streets.js?v=21';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=21';
+import * as TX from './rv/textures.js?v=21';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=21';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=21';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=21';
+import { SignBoard } from './rv/signs.js?v=21';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=21';
+import { makeEnv } from './rv/env.js?v=21';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -321,7 +321,9 @@ function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
 function initRenderer() {
   const canvas = $('rvx-c');
+  let pt = performance.now();
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.RV_TEST });
+  perf('ctx', pt); pt = performance.now();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -341,6 +343,7 @@ function initRenderer() {
   // 반사·주변광: 해 원반 없는 하늘 + 건물 띠 + 땅 (rv/env.js)
   const env = makeEnv();
   const pmrem = new THREE.PMREMGenerator(renderer);
+  perf('sky+env', pt); pt = performance.now();
 
   const hemi = new THREE.HemisphereLight('#dfe9f5', '#6b6153', 1);
   scene.add(hemi);
@@ -441,6 +444,7 @@ function initRenderer() {
     litter: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
   };
 
+  perf('mats', pt); pt = performance.now();
   M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
   R_TEX.leaves = M.leaf.map;
   const cursor = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
@@ -454,6 +458,7 @@ function initRenderer() {
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
   R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop, M.fe]);
   roadWear(M.asphalt); roadWear(M.flush);
+  perf('rest', pt);
 }
 
 // 아스팔트가 12m마다 똑같이 반복되지 않게: 넓게 바랜 곳과 짙은 곳, 군데군데 네모난 보수 자국
@@ -521,7 +526,7 @@ function setQuality(k, auto = false) {
   syncButtons();
   // 보는 중에 화질을 바꾸면 새 셰이더를 미리 (멈추지 않게) 만드는 동안 그리기를 잠깐 쉬어요
   if (S.open && $('rvx-load').hidden) {
-    const busy = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null]).catch(() => {});
+    const busy = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileShadowFor(R.scene)]).catch(() => {});
     S.busy = busy;
     busy.then(() => { if (S.busy === busy) S.busy = null; });
   }
@@ -582,8 +587,8 @@ async function changeTime(k) {
     btn.disabled = true;
     try {
       R.lampLights.forEach((l) => (l.visible = lit(k)));
-      const p = compileFor(R.scene);
-      R.lampLights.forEach((l) => (l.visible = lit(S.timeKey)));
+      let p;
+      try { p = Promise.all([compileFor(R.scene), compileShadowFor(R.scene)]); } finally { R.lampLights.forEach((l) => (l.visible = lit(S.timeKey))); }
       await p;
     } catch (e) { /* 그냥 바꿔요 */ }
     btn.disabled = false;
@@ -642,7 +647,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=20', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=21', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;
@@ -661,22 +666,50 @@ function startPool() {
     }
   } catch (e) { POOL.ok = false; }
 }
-function poolInit() {
-  if (!POOL.ok || POOL.keys) return;
-  POOL.keys = matKeys(R.M);
+// 일꾼에게 재질 이름표(재질 나무의 모양)를 알려 줘요. 이름표는 코드 판(?v=)마다 같아서 저장해 두고,
+// 다음에 열 때는 화면 준비(약 1초)를 기다리지 않고 바로 알려 줘요 → 일꾼이 그만큼 일찍 만들기 시작해요
+const MK_STORE = 'rv-matkeys:' + import.meta.url;
+function savedMatKeys() { try { const v = localStorage.getItem(MK_STORE); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function poolInit(keys) {
+  if (!POOL.ok || POOL.keys || !(keys || R)) return;
+  POOL.keys = keys || matKeys(R.M);
   for (const w of POOL.ws) w.postMessage({ type: 'init', M: POOL.keys });
 }
-function buildInWorker(buf, t) {
+// 화면 준비가 끝난 뒤: 진짜 이름표와 맞춰 보고 저장해요 (다르면 일꾼을 새로 띄워요)
+function poolCheckKeys() {
+  const real = matKeys(R.M), js = JSON.stringify(real);
+  try { localStorage.setItem(MK_STORE, js); } catch (e) { /* 무시 */ }
+  if (!POOL.ok) return;
+  if (!POOL.keys) { poolInit(real); return; }
+  if (JSON.stringify(POOL.keys) === js) return;
+  for (const w of POOL.ws) w.terminate();
+  for (const [, job] of POOL.cb) job.reject(new Error('keys'));
+  POOL.cb.clear(); POOL.ws = []; POOL.load = []; POOL.keys = null;
+  startPool(); poolInit(real);
+}
+// buf 가 없으면 일꾼이 직접 받아요 (src: 타일 주소, 또는 타일 목록 주소)
+function buildInWorker(buf, t, src) {
   return new Promise((resolve, reject) => {
     if (!POOL.ok || !POOL.ws.length) { reject(new Error('worker')); return; }
     let i = 0;
     for (let k = 1; k < POOL.ws.length; k++) if (POOL.load[k] < POOL.load[i]) i = k;
     const id = ++POOL.seq;
-    POOL.cb.set(id, { resolve, reject });
+    POOL.cb.set(id, { resolve, reject, w: i });
     POOL.load[i]++;
     // buf 는 복사해서 보내요 (일꾼이 실패하면 여기서 다시 쓰려고)
-    POOL.ws[i].postMessage({ type: 'build', id, buf, want: [...WANT], z: Z, tx: t.tx, ty: t.ty, O: S.O });
+    POOL.ws[i].postMessage({ type: 'build', id, buf, ...src, want: [...WANT], z: Z, tx: t.tx, ty: t.ty, O: S.O });
   });
+}
+// 처음 보이는 조각은 여는 즉시 일꾼에게 맡겨요 (받기·풀기·만들기를 일꾼이 해서, 화면 준비와 겹쳐 진행돼요)
+const PRE = new Map();
+function prebuild(t) {
+  if (!POOL.ok || !POOL.ws.length || PRE.has(t.key)) return;
+  let tj = 'https://tiles.openfreemap.org/planet';
+  try { const src = window.rvMap && window.rvMap.getStyle().sources.openmaptiles; if (src && src.url) tj = src.url; } catch (e) { /* 기본 주소 */ }
+  const url = S.tileUrl ? S.tileUrl.replace('{z}', Z).replace('{x}', t.tx).replace('{y}', t.ty) : null;
+  const p = buildInWorker(null, t, { url, tj, fb: TILE_FALLBACK });
+  p.catch(() => { /* loadTile 에서 다시 */ });
+  PRE.set(t.key, { sid: session.id, p });
 }
 
 /* ---------- 셰이더 미리 만들기 ----------
@@ -689,6 +722,71 @@ function compileFor(obj) {
   let p;
   try { p = r.compileAsync(obj, R.camera, R.scene); } finally { r.setRenderTarget(prev); }
   return p;
+}
+
+/* 그림자 지도용 깊이 셰이더도 미리 만들어요.
+   three 의 그림자 패스는 물체마다 깊이 재질(MeshDepthMaterial)에 원래 재질의 무늬·투명 자르기·면 방향을 옮겨 그리는데,
+   그 셰이더는 처음 그림자를 그릴 때 만들어져서 화면이 1~2초 멈춰요(하빈님 PC).
+   같은 설정의 깊이 재질을 흉내 내 compileAsync 로 미리 만들어 두면, 그림자 패스가 같은 셰이더를 그대로 가져다 써요.
+   그림자 패스와 같은 조건: 빈 장면(안개 없음), 렌더 타깃 있음(선형 색, 톤 매핑 없음), 장면의 조명 수 */
+const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+const SHADOW = { seen: new Set(), keep: [], rt: null };
+function compileShadowFor(obj) {
+  const r = R.renderer;
+  if (!r.shadowMap.enabled || !R.sun.castShadow) return null;
+  const lit = [R.lampLights.filter((l) => l.visible).length, r.shadowMap.type].join();
+  const box = new THREE.Group();
+  obj.traverse((o) => {
+    if (!o.castShadow || !o.material || !(o.isMesh || o.isLine || o.isPoints)) return;
+    const a = o.geometry.attributes;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m || o.customDepthMaterial) continue;
+      const side = m.shadowSide !== null && m.shadowSide !== undefined ? m.shadowSide : SHADOW_SIDE[m.side];
+      const at = m.alphaToCoverage ? 0.5 : m.alphaTest;
+      const k = [lit, side, m.map ? m.map.channel : '-', m.alphaMap ? m.alphaMap.channel : '-', at > 0, m.displacementMap ? m.displacementMap.channel : '-', m.wireframe,
+        o.isInstancedMesh ? (o.instanceColor ? 'ic' : 'i') : o.isMesh ? 'm' : o.isLine ? 'l' : 'p',
+        ...['normal', 'uv1', 'uv2', 'uv3', 'tangent'].map((n) => (a[n] ? 1 : 0)), Object.keys(o.geometry.morphAttributes).length].join();
+      if (SHADOW.seen.has(k)) continue;
+      SHADOW.seen.add(k);
+      // three 의 getDepthMaterial 과 똑같이 옮겨요
+      const d = new THREE.MeshDepthMaterial();
+      d.side = side; d.alphaMap = m.alphaMap; d.alphaTest = at; d.map = m.map;
+      d.clipShadows = m.clipShadows; d.clippingPlanes = m.clippingPlanes; d.clipIntersection = m.clipIntersection;
+      d.displacementMap = m.displacementMap; d.displacementScale = m.displacementScale; d.displacementBias = m.displacementBias;
+      d.wireframe = m.wireframe;
+      let p;
+      if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, d, 0); p.instanceColor = o.instanceColor; }
+      else p = o.isMesh ? new THREE.Mesh(o.geometry, d) : o.isLine ? new THREE.LineSegments(o.geometry, d) : new THREE.Points(o.geometry, d);
+      box.add(p);
+      SHADOW.keep.push(d); // 버리면 셰이더도 같이 지워질 수 있어서 붙잡아 둬요
+    }
+  });
+  if (!box.children.length) return null;
+  if (!SHADOW.rt) SHADOW.rt = new THREE.WebGLRenderTarget(1, 1);
+  const prev = r.getRenderTarget(), fog = R.scene.fog;
+  let p;
+  try {
+    r.setRenderTarget(SHADOW.rt); R.scene.fog = null;
+    p = r.compileAsync(box, R.camera, R.scene);
+  } finally { R.scene.fog = fog; r.setRenderTarget(prev); }
+  return p;
+}
+
+// 재질 텍스처를 그래픽 카드로 미리 올려 둬요 (처음 그릴 때 한꺼번에 올리면 멈춰요). 일꾼이 거리를 만드는 동안 조금씩
+function texturesOf(root) {
+  const out = new Set();
+  const add = (m) => { for (const k of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'bumpMap']) if (m[k] && m[k].isTexture) out.add(m[k]); };
+  const walk = (v) => { if (!v) return; if (v.isMaterial) add(v); else if (Array.isArray(v)) v.forEach(walk); else if (Object.getPrototypeOf(v) === Object.prototype) Object.values(v).forEach(walk); };
+  if (root && root.isObject3D) root.traverse((o) => o.material && walk(o.material)); else walk(root);
+  return [...out];
+}
+async function preupload(texs, sid) {
+  const r = R.renderer;
+  for (const t of texs) {
+    if (sid !== session.id) return;
+    if (!r.properties.get(t).__webglTexture && t.image) { try { r.initTexture(t); } catch (e) { /* 그릴 때 다시 */ } }
+    await new Promise((res) => setTimeout(res, 0));
+  }
 }
 
 async function fetchTile(tx, ty) {
@@ -727,11 +825,30 @@ function loadTile(t) {
   entry.promise = (async () => {
     try {
       let pt = performance.now();
-      const buf = await fetchTileOnce(t.tx, t.ty);
-      perf('fetch', pt, { key: t.key, kb: Math.round(buf.byteLength / 1024) });
-      if (gone()) return;
       let res = null;
-      if (POOL.ok) {
+      const pre = PRE.get(t.key);
+      if (pre) PRE.delete(t.key);
+      if (pre && pre.sid === sid) {
+        try {
+          const msg = await pre.p;
+          perf('worker', pt, { key: t.key, w: msg.ms, pre: 1 });
+          if (gone()) return;
+          pt = performance.now();
+          res = unpackTile(msg, R.M);
+          perf('unpack', pt, { key: t.key });
+        } catch (err) {
+          if (gone()) return;
+          if (err && err.message !== 'keys') console.warn('미리 맡긴 조각 실패, 다시 만들어요', (err && err.message) || err);
+        }
+      }
+      let buf = null;
+      if (!res) {
+        pt = performance.now();
+        buf = await fetchTileOnce(t.tx, t.ty);
+        perf('fetch', pt, { key: t.key, kb: Math.round(buf.byteLength / 1024) });
+        if (gone()) return;
+      }
+      if (!res && POOL.ok) {
         // 일꾼이 만들어요 (그동안 화면은 계속 움직여요)
         try {
           pt = performance.now();
@@ -760,7 +877,7 @@ function loadTile(t) {
       if (realShown()) setBldVis(res.group, false);
       // 셰이더를 미리 (멈추지 않게) 만들어 두고 나서 화면에 넣어요
       pt = performance.now();
-      await compileFor(res.group);
+      await Promise.all([compileFor(res.group), compileShadowFor(res.group)]);
       perf('compile', pt, { key: t.key });
       if (gone()) { disposeGroup(res.group); return; }
       pt = performance.now();
@@ -976,11 +1093,20 @@ async function open(sel) {
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
   S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
   S.O.leftHand = isLeftHand(sel.lngLat);
+  S.O.season = seasonNow(); // 일꾼이 잎 색을 계절대로 칠하도록 조각을 맡기기 전에 정해요
+  // 랜드마크 자리(지도 건물을 빼는 곳)도 맡기기 전에 정해요. 모형은 화면 준비 뒤에 만들어요 (buildLandmarks 와 같은 거리 기준)
+  S.O.landmarks = LANDMARKS.map((L) => { const [x, z] = toLocal(L.ll); return { x, z, r: L.r }; }).filter((l) => Math.hypot(l.x, l.z) <= 5000);
   S.leftHand = S.O.leftHand;
   // 1) 지도 조각부터 받기 시작해요 (아래 준비와 동시에 내려받도록)
   const first = neededTiles([0, 0], 500);
-  for (const t of first) fetchTileOnce(t.tx, t.ty).catch(() => { /* loadTile 에서 다시 */ });
   startPool();
+  PRE.clear(); // 전에 열었던 곳의 조각은 기준점이 달라서 못 써요
+  if (POOL.ok && POOL.ws.length) {
+    poolInit(savedMatKeys()); // 저장된 이름표가 있으면 지금 바로 (없으면 화면 준비 뒤에)
+    for (const t of first) prebuild(t);
+  } else {
+    for (const t of first) fetchTileOnce(t.tx, t.ty).catch(() => { /* loadTile 에서 다시 */ });
+  }
   S.cam = { x: 0, z: 0, yaw: 0, pitch: 1.2, dist: 520 };
   S.vel = [0, 0]; S.anim = null; S.hold = false; S.vis = [0, 0];
   S.roadName = sel.name || '';
@@ -1001,7 +1127,7 @@ async function open(sel) {
     // 직접 고른 화질만 기억해요 (자동으로 낮춘 화질은 다음에 다시 시도)
     try { S.qUser = localStorage.getItem('rv-quality-user') === '1'; const q = localStorage.getItem('rv-quality'); if (S.qUser && q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
   }
-  poolInit();
+  poolCheckKeys();
   setSeason(seasonNow());
   // 가로수 자리: 미국·유럽은 흙과 테두리, 그 밖은 주철 덮개
   {
@@ -1029,7 +1155,8 @@ async function open(sel) {
   nearPool();
   // 2) 셰이더 미리 만들기: 하늘·땅·후처리·주변 차와 사람 (여러 개를 동시에, 화면을 멈추지 않고)
   pt = performance.now();
-  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples())]).then(() => perf('warm', pt));
+  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), compileShadowFor(R.scene), compileShadowFor(npcSamples())]).then(() => perf('warm', pt));
+  preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid);
   if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
@@ -1051,7 +1178,9 @@ async function open(sel) {
     if (sel.walk === false && seg.L.car) land = Math.max(VIEWS.street.dist, seg.L.hw * 1.2); // 차도라면 도로 가운데에서
   }
   // 그림자용 셰이더는 미리 만들 수 없어서, 덮개 뒤에서 한 번 그려 만들어 둬요
-  pt = performance.now(); applyCamera(); render(); perf('prerender', pt);
+  pt = performance.now(); const p0 = PERF ? R.renderer.info.programs.length : 0;
+  applyCamera(); render();
+  perf('prerender', pt, PERF ? { names: R.renderer.info.programs.slice(p0).map((p) => p.name || p.cacheKey.slice(0, 60)) } : undefined);
   await new Promise((r) => setTimeout(r, 0));
   if (sid !== session.id) return;
   $('rvx-load').hidden = true;
