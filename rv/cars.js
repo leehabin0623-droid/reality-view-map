@@ -2,7 +2,7 @@
 // 좌표: x = 앞(+), y = 위, z = 옆. 바퀴는 땅에 닿아요(y = 0).
 // near: 가까이에서 볼 모델 (바퀴 휠하우스, 휠, 라이트, 번호판, 사이드미러)
 // far: 멀리서 볼 가벼운 모델 (같은 실루엣, 면 수는 약 1/5)
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
 
 /* 차종별 치수 (m). 표는 [x, 값] 쌍이고 사이 값은 직선으로 이어요.

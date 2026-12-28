@@ -1,7 +1,7 @@
 // 1층 가게 간판: 지도에 있는 실제 가게 이름(OSM)만 써서, 길을 바라보는 건물 벽에 붙여요
 // (없는 가게 이름을 지어내지 않아요. 상표 모양은 흉내 내지 않고 종류별 색만 써요)
-import * as THREE from 'three';
-import { pointInRing, areaOf } from './geom.js?v=19';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
+import { pointInRing, areaOf } from './geom.js?v=20';
 
 const KINDS = {
   cafe: ['#2f5d50', 3], fast_food: ['#c8551f', 3], restaurant: ['#a8322d', 2], bar: ['#6a2350', 1], beer: ['#7a4a12', 1],
@@ -76,7 +76,11 @@ export function placeSigns(pois, bldsAt, onRoad, max = 1200) {
   };
 
   const placed = [];
-  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) {
+    // 워커에서는 OffscreenCanvas, 그것도 없으면 글자 수로 어림해요
+    const cv = typeof document !== 'undefined' ? document.createElement('canvas') : typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : null;
+    measureCtx = (cv && cv.getContext('2d')) || { font: '', measureText: (t) => ({ width: [...t].length * 40 }) };
+  }
   const g = measureCtx;
   g.font = FONT(38);
   for (const q of cand) {

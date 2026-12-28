@@ -1,13 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
-import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=19';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=19';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=19';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=19';
-import { carTypeOf } from './cars.js?v=19';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=19';
-import { buildStreets, Y_ROAD } from './streets.js?v=19';
-import { placeSigns } from './signs.js?v=19';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
+import { polygons, clipLine, clipRing } from './mvt.js?v=20';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=20';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=20';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=20';
+import { carTypeOf } from './cars.js?v=20';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify, tagGeoms } from './geom.js?v=20';
+import { buildStreets, Y_ROAD } from './streets.js?v=20';
+import { placeSigns } from './signs.js?v=20';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -46,7 +46,7 @@ const ROOF_PAL = ['#9d9e9c', '#8a8c8e', '#a9a49a', '#7f8a86', '#b0aeaa'].map((c)
 const STOOP_COLORS = ['#6c5345', '#b5ab9d', '#a29f99']; // 갈색 사암, 밝은 석회암, 콘크리트
 const PARK_COLORS = ['#e9eaec', '#1c1e21', '#9aa0a6', '#c5c9cd', '#2f3d52', '#6d1f22', '#f4f4f2', '#3c4a3b', '#857a6a', '#20242a'];
 let _bg = null;
-const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작은 불빛이라 8면이면 충분
+export const beaconGeo = () => _bg || (_bg = tagGeoms(new THREE.OctahedronGeometry(0.5), 'beacon')); // 작은 불빛이라 8면이면 충분
 
 /**
  * @returns {{group:THREE.Group, lines:Array, names:Array, lamps:Array}}
@@ -54,7 +54,7 @@ const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작
 /** 잎 색: 계절·지역·늘푸른나무 여부와 나무마다 고정된 난수 세 개(rr)로 */
 // 처마 까치발 한 개: 폭 0.12m, 높이 0.32m (y -0.32~0), 깊이 1 (z 0~1, 인스턴스에서 늘려요)
 let _bracket = null;
-function bracketGeom() {
+export function bracketGeom() {
   if (_bracket) return _bracket;
   const P = [], N = [], C = [];
   const quad = (a, b, c, d, n, k) => { for (const p of [a, b, c, a, c, d]) { P.push(...p); N.push(...n); C.push(k, k, k); } };
@@ -67,7 +67,7 @@ function bracketGeom() {
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-  return (_bracket = g);
+  return (_bracket = tagGeoms(g, 'bracket'));
 }
 
 export function leafColor(season, east, ever, rr, c = new THREE.Color()) {

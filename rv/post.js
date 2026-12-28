@@ -172,6 +172,38 @@ export class Post {
     this.U.localLod.value = Math.max(1, Math.log2(Math.max(1, (H >> 2) / 12)));
   }
 
+  // 후처리 셰이더를 미리 (멈추지 않게, 여러 개를 동시에) 만들어 둬요.
+  // 대부분 렌더 타깃에 그리고, 마지막 색 보정만 화면에 그려서 그 조건대로 나눠 만들어요
+  precompile() {
+    const r = this.renderer;
+    const mats = new Set();
+    const grab = (o) => {
+      if (!o) return;
+      for (const v of Object.values(o)) {
+        if (v && v.isMaterial) mats.add(v);
+        else if (Array.isArray(v)) for (const x of v) if (x && x.isMaterial) mats.add(x);
+      }
+    };
+    grab(this.gtao); grab(this.bloom);
+    mats.add(this.lumQuad.material); mats.add(this.adaptQuad.material);
+    mats.delete(this.grade.material);
+    for (const m of [...mats]) if (!m.isShaderMaterial) mats.delete(m); // 장면 물체에 씌우는 재질(법선 등)은 빼요
+    // FullScreenQuad 와 같은 모양(위치·uv 만, 법선 없음)이어야 같은 셰이더가 돼요
+    const geo = new THREE.BufferGeometry(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+    const off = new THREE.Scene(), on = new THREE.Scene();
+    for (const m of mats) off.add(new THREE.Mesh(geo, m));
+    on.add(new THREE.Mesh(geo, this.grade.material));
+    const prev = r.getRenderTarget();
+    let p1, p2;
+    try {
+      r.setRenderTarget(this.rtA); p1 = r.compileAsync(off, cam);
+      r.setRenderTarget(null); p2 = r.compileAsync(on, cam);
+    } finally { r.setRenderTarget(prev); }
+    return Promise.all([p1, p2]).finally(() => geo.dispose());
+  }
+
   render(dt = 0.016) {
     const { renderer, scene, camera } = this;
     const auto = renderer.autoClear;

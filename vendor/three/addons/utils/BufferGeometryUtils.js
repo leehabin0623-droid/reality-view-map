@@ -10,7 +10,7 @@ import {
 	TriangleStripDrawMode,
 	TrianglesDrawMode,
 	Vector3,
-} from 'three';
+} from '../../three.module.js'; // reality-view-map: 워커에서도 읽히게 상대 경로로 바꿈
 
 /**
  * @module BufferGeometryUtils

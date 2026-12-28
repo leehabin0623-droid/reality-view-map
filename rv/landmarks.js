@@ -1,5 +1,5 @@
 // 직접 모델링한 유명 랜드마크 (지도 데이터만으로는 모양이 안 나오는 곳)
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 
 export const LANDMARKS = [
   { name: '롯데월드타워', ll: [127.10250, 37.51258], r: 55, make: 'lotte' },

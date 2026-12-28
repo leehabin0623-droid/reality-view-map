@@ -1,5 +1,16 @@
 // 타일 만들기에 함께 쓰는 도형 도구 (점: [x, z])
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
+
+/* 같이 쓰는 모양(나무·가로등·소품 등)의 이름표.
+   타일은 워커에서 만들고 화면 쪽에서 다시 잇는데, 같이 쓰는 모양은 데이터 대신 이 이름만 보내요 (rv/tilecodec.js) */
+export const GEO = new Map();
+export function tagGeoms(obj, path) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (obj.isBufferGeometry) { obj.userData.gk = path; GEO.set(path, obj); return obj; }
+  if (Array.isArray(obj)) obj.forEach((v, i) => tagGeoms(v, path + '.' + i));
+  else if (Object.getPrototypeOf(obj) === Object.prototype) for (const [k, v] of Object.entries(obj)) tagGeoms(v, path + '.' + k);
+  return obj;
+}
 
 export class Buf {
   constructor(color = false) { this.p = []; this.n = []; this.u = []; this.c = color ? [] : null; }

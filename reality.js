@@ -1,17 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=19';
-import { decodeTile } from './rv/mvt.js?v=19';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=19';
-import { Y_ROAD } from './rv/streets.js?v=19';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=19';
-import * as TX from './rv/textures.js?v=19';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=19';
-import { buildLandmarks } from './rv/landmarks.js?v=19';
-import { SignBoard } from './rv/signs.js?v=19';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=19';
-import { makeEnv } from './rv/env.js?v=19';
+import { Post } from './rv/post.js?v=20';
+import { decodeTile } from './rv/mvt.js?v=20';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=20';
+import { Y_ROAD } from './rv/streets.js?v=20';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=20';
+import * as TX from './rv/textures.js?v=20';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=20';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=20';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=20';
+import { SignBoard } from './rv/signs.js?v=20';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=20';
+import { makeEnv } from './rv/env.js?v=20';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -122,7 +123,7 @@ function buildUI() {
     : '좌클릭하면 그쪽으로 이동 · 길게 누르면 계속 앞으로 · 우클릭+끌기로 시점 바꾸기 · 휠로 확대';
 
   $('rvx-back').onclick = close;
-  $('rvx-time').onclick = () => setTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
+  $('rvx-time').onclick = () => changeTime(TIME_ORDER[(TIME_ORDER.indexOf(S.timeKey) + 1) % 3]);
   $('rvx-season').onclick = () => {
     // 자동(오늘 날짜) → 봄 → 여름 → 가을 → 겨울 → 자동
     const i = SEASON_ORDER.indexOf(S.seasonPick);
@@ -373,7 +374,8 @@ function initRenderer() {
 
   // 밤 가로등 불빛 (가까운 가로등에만)
   const lampLights = [];
-  for (let i = 0; i < 6; i++) { const l = new THREE.PointLight('#ffc98a', 0, 40, 1.5); scene.add(l); lampLights.push(l); }
+  // 불빛 수가 바뀌면 모든 재질의 셰이더를 새로 만들어야 해요. 그래서 밤엔 늘 6개(남는 것은 세기 0), 낮엔 0개로 고정해요
+  for (let i = 0; i < 6; i++) { const l = new THREE.PointLight('#ffc98a', 0, 40, 1.5); l.visible = false; scene.add(l); lampLights.push(l); }
 
   const po = (f) => ({ polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f });
   // 바닥 높이(0)에 붙는 것들: 깊이를 쓰지 않고 정해진 순서대로 겹쳐 그려요. 차도는 15cm 낮게, 깊이를 써서 그 위에 그려요
@@ -517,6 +519,12 @@ function setQuality(k, auto = false) {
   }
   resize();
   syncButtons();
+  // 보는 중에 화질을 바꾸면 새 셰이더를 미리 (멈추지 않게) 만드는 동안 그리기를 잠깐 쉬어요
+  if (S.open && $('rvx-load').hidden) {
+    const busy = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null]).catch(() => {});
+    S.busy = busy;
+    busy.then(() => { if (S.busy === busy) S.busy = null; });
+  }
 }
 
 function setTime(k) {
@@ -549,7 +557,7 @@ function setTime(k) {
   M.beacon.emissiveIntensity = night >= 1 ? 5 : 0.3;
   R.signs.mat.emissiveIntensity = signGlow();
   for (const l of S.lms || []) if (l.group.userData.glow) l.group.userData.glow.emissiveIntensity = night >= 1 ? 1.2 : 0;
-  for (const l of R.lampLights) l.intensity = night >= 1 ? 45 : 0;
+  for (const l of R.lampLights) { l.visible = night >= 1; l.intensity = 0; } // 세기는 가까운 가로등을 찾으면 켜요 (step)
   // 반사용 환경
   if (R.envRT) R.envRT.dispose();
   if (k === 'night') {
@@ -564,6 +572,24 @@ function setTime(k) {
   if (S.real) S.real.setTime(k);
   if (R.post) R.post.setLook(k);
   syncButtons();
+}
+
+// 낮↔밤처럼 불빛 수가 바뀌는 전환: 바뀔 조명으로 쓸 셰이더를 먼저 (멈추지 않게) 만들어 두고 바꿔요
+async function changeTime(k) {
+  const lit = (key) => TIMES[key].night >= 1;
+  if (S.open && R && lit(k) !== lit(S.timeKey)) {
+    const sid = session.id, btn = $('rvx-time');
+    btn.disabled = true;
+    try {
+      R.lampLights.forEach((l) => (l.visible = lit(k)));
+      const p = compileFor(R.scene);
+      R.lampLights.forEach((l) => (l.visible = lit(S.timeKey)));
+      await p;
+    } catch (e) { /* 그냥 바꿔요 */ }
+    btn.disabled = false;
+    if (sid !== session.id) return;
+  }
+  setTime(k);
 }
 
 function signGlow() { return S.timeKey === 'night' ? 1.05 : S.timeKey === 'sunset' ? 0.45 : 0.16; }
@@ -591,6 +617,78 @@ async function tileUrl() {
     S.tileUrl = j.tiles[0];
   } catch (e) { S.tileUrl = TILE_FALLBACK; }
   return S.tileUrl;
+}
+
+// 같은 조각은 한 번만 받아요 (여는 동안 미리 받아 두기도 해요)
+const FETCHED = new Map();
+function fetchTileOnce(tx, ty) {
+  const k = `${tx}/${ty}`;
+  let p = FETCHED.get(k);
+  if (!p) {
+    p = fetchTile(tx, ty);
+    FETCHED.set(k, p);
+    p.catch(() => FETCHED.delete(k));
+    if (FETCHED.size > 40) FETCHED.delete(FETCHED.keys().next().value);
+  }
+  return p;
+}
+
+/* ---------- 타일 만들기 일꾼 (Web Worker) ----------
+   거리 만들기는 한 칸에 1~3초 걸려서, 화면을 그리는 쪽에서 하면 그동안 화면이 멈춰요.
+   일꾼 2~3명이 따로 만들고, 여기서는 받은 것을 다시 세우기만 해요. 일꾼을 못 쓰면 예전처럼 여기서 만들어요 */
+const POOL = { ws: [], load: [], cb: new Map(), seq: 0, ok: typeof Worker !== 'undefined', keys: null, fails: 0 };
+function startPool() {
+  if (!POOL.ok || POOL.ws.length) return;
+  try {
+    const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(new URL('./rv/tileworker.js?v=20', import.meta.url), { type: 'module' });
+      w.onmessage = (e) => {
+        const d = e.data;
+        if (d.ready) return;
+        const job = POOL.cb.get(d.id);
+        if (!job) return;
+        POOL.cb.delete(d.id); POOL.load[i]--;
+        if (d.error) job.reject(new Error(d.error)); else job.resolve(d);
+      };
+      w.onerror = (e) => {
+        // 일꾼을 못 쓰는 브라우저: 남은 일은 여기서 만들어요
+        console.warn('타일 일꾼을 쓸 수 없어요', e.message || e);
+        POOL.ok = false;
+        for (const [id, job] of POOL.cb) { POOL.cb.delete(id); job.reject(new Error('worker')); }
+      };
+      POOL.ws.push(w); POOL.load.push(0);
+    }
+  } catch (e) { POOL.ok = false; }
+}
+function poolInit() {
+  if (!POOL.ok || POOL.keys) return;
+  POOL.keys = matKeys(R.M);
+  for (const w of POOL.ws) w.postMessage({ type: 'init', M: POOL.keys });
+}
+function buildInWorker(buf, t) {
+  return new Promise((resolve, reject) => {
+    if (!POOL.ok || !POOL.ws.length) { reject(new Error('worker')); return; }
+    let i = 0;
+    for (let k = 1; k < POOL.ws.length; k++) if (POOL.load[k] < POOL.load[i]) i = k;
+    const id = ++POOL.seq;
+    POOL.cb.set(id, { resolve, reject });
+    POOL.load[i]++;
+    // buf 는 복사해서 보내요 (일꾼이 실패하면 여기서 다시 쓰려고)
+    POOL.ws[i].postMessage({ type: 'build', id, buf, want: [...WANT], z: Z, tx: t.tx, ty: t.ty, O: S.O });
+  });
+}
+
+/* ---------- 셰이더 미리 만들기 ----------
+   처음 그릴 때 셰이더를 만들면 그동안 화면이 멈춰요 (윈도우 크롬에서는 하나에 0.3~1초).
+   compileAsync 로 미리, 여러 개를 동시에 만들어 두고 다 되면 화면에 넣어요.
+   장면은 HDR 버퍼에 그리므로, 그때와 같은 조건(렌더 타깃이 있는 상태)으로 만들어요 */
+function compileFor(obj) {
+  const r = R.renderer, prev = r.getRenderTarget();
+  if (R.post) r.setRenderTarget(R.post.rtScene);
+  let p;
+  try { p = r.compileAsync(obj, R.camera, R.scene); } finally { r.setRenderTarget(prev); }
+  return p;
 }
 
 async function fetchTile(tx, ty) {
@@ -625,28 +723,52 @@ function loadTile(t) {
   if (S.tiles.has(t.key)) return S.tiles.get(t.key).promise;
   const sid = session.id;
   const entry = { state: 'loading', group: null, lamps: [] };
+  const gone = () => sid !== session.id || !S.tiles.has(t.key);
   entry.promise = (async () => {
     try {
       let pt = performance.now();
-      const buf = await fetchTile(t.tx, t.ty);
+      const buf = await fetchTileOnce(t.tx, t.ty);
       perf('fetch', pt, { key: t.key, kb: Math.round(buf.byteLength / 1024) });
-      if (sid !== session.id) return;
-      await new Promise((r) => setTimeout(r, 0));
-      pt = performance.now();
-      const data = decodeTile(buf, WANT);
-      perf('decode', pt, { key: t.key });
-      pt = performance.now();
-      const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
-      perf('build', pt, { key: t.key });
-      pt = performance.now();
-      if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
-      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; entry.litter = res.litter; S.nearDirty = true;
-      S.signT = 0; S.signForce = true;
+      if (gone()) return;
+      let res = null;
+      if (POOL.ok) {
+        // 일꾼이 만들어요 (그동안 화면은 계속 움직여요)
+        try {
+          pt = performance.now();
+          const msg = await buildInWorker(buf, t);
+          perf('worker', pt, { key: t.key, w: msg.ms });
+          if (gone()) return;
+          pt = performance.now();
+          res = unpackTile(msg, R.M);
+          perf('unpack', pt, { key: t.key });
+        } catch (err) {
+          // 일꾼이 못 만들면 여기서 만들어요 (두 번 실패하면 일꾼을 더 쓰지 않아요)
+          console.warn('타일 일꾼 실패, 화면 쪽에서 만들어요', (err && err.message) || err);
+          if (++POOL.fails >= 2) POOL.ok = false;
+          if (gone()) return;
+        }
+      }
+      if (!res) {
+        await new Promise((r) => setTimeout(r, 0));
+        pt = performance.now();
+        res = buildTile(decodeTile(buf, WANT), Z, t.tx, t.ty, S.O, R.M);
+        perf('build', pt, { key: t.key });
+      }
+      if (gone()) { disposeGroup(res.group); return; }
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
       if (realShown()) setBldVis(res.group, false);
+      // 셰이더를 미리 (멈추지 않게) 만들어 두고 나서 화면에 넣어요
+      pt = performance.now();
+      await compileFor(res.group);
+      perf('compile', pt, { key: t.key });
+      if (gone()) { disposeGroup(res.group); return; }
+      pt = performance.now();
+      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; entry.litter = res.litter; S.nearDirty = true;
+      S.signT = 0; S.signForce = true;
       R.scene.add(res.group);
       S.graph.addTile(t.key, res.lines, res.names, res.blds);
+      S.chunkT = 0; // 새 칸의 보이기/숨기기를 바로 정해요
       perf('attach', pt, { key: t.key });
       entry.state = 'ready';
     } catch (err) {
@@ -847,40 +969,18 @@ async function open(sel) {
   if (PERF) { PERF.t0 = performance.now(); PERF.log.length = 0; }
   let pt = performance.now();
   if (!document.getElementById('rvx')) buildUI();
-  if (!R) {
-    initRenderer();
-    perf('initRenderer', pt);
-    // 직접 고른 화질만 기억해요 (자동으로 낮춘 화질은 다음에 다시 시도)
-    try { S.qUser = localStorage.getItem('rv-quality-user') === '1'; const q = localStorage.getItem('rv-quality'); if (S.qUser && q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
-  }
   session.id++;
+  const sid = session.id;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
   S.O = makeOrigin(sel.lngLat);
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
   S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
-  setSeason(seasonNow());
-  // 가로수 자리: 미국·유럽은 흙과 테두리, 그 밖은 주철 덮개
-  {
-    const west = S.O.region === 'us' || S.O.region === 'eu';
-    if (!R_TEX.pit) R_TEX.pit = R.M.pit.map;
-    if (west && !R_TEX.soil) R_TEX.soil = TX.soilPit();
-    const map = west ? R_TEX.soil : R_TEX.pit;
-    if (R.M.pit.map !== map) { R.M.pit.map = map; R.M.pit.metalness = west ? 0 : 0.3; R.M.pit.roughness = west ? 0.95 : 0.6; R.M.pit.needsUpdate = true; }
-  }
   S.O.leftHand = isLeftHand(sel.lngLat);
-  // 직접 만든 랜드마크 (지도 건물 대신)
-  pt = performance.now();
-  S.lms = buildLandmarks(toLocal, R.M);
-  S.O.landmarks = S.lms.map((l) => ({ x: l.x, z: l.z, r: l.r }));
-  S.lmLabels = [];
-  for (const l of S.lms) {
-    R.scene.add(l.group);
-    const sp = makeLabel(l.name, 'landmark'); sp.position.set(l.x, l.top + 12, l.z);
-    R.scene.add(sp); S.lmLabels.push(sp);
-  }
-  S.leftHand = isLeftHand(sel.lngLat);
-  perf('landmarks', pt);
-  // 처음엔 하늘 높이에서 내려다보다가, 주변이 다 만들어지면 거리 높이로 내려앉아요
+  S.leftHand = S.O.leftHand;
+  // 1) 지도 조각부터 받기 시작해요 (아래 준비와 동시에 내려받도록)
+  const first = neededTiles([0, 0], 500);
+  for (const t of first) fetchTileOnce(t.tx, t.ty).catch(() => { /* loadTile 에서 다시 */ });
+  startPool();
   S.cam = { x: 0, z: 0, yaw: 0, pitch: 1.2, dist: 520 };
   S.vel = [0, 0]; S.anim = null; S.hold = false; S.vis = [0, 0];
   S.roadName = sel.name || '';
@@ -891,19 +991,53 @@ async function open(sel) {
   $('rvx-load').hidden = false; $('rvx-load-t').textContent = '주변을 3D로 만드는 중…';
   $('rvx-name').textContent = S.roadName || (sel.walk ? '보행로' : '이름 없는 도로');
   $('rvx-sub').textContent = sel.walk ? '인도에서 둘러보기' : '도로에서 둘러보기';
+  // 불러오는 화면이 먼저 보이게 한 번 쉬어요
+  await new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 120); });
+  if (sid !== session.id) return;
+  if (!R) {
+    pt = performance.now();
+    initRenderer();
+    perf('initRenderer', pt);
+    // 직접 고른 화질만 기억해요 (자동으로 낮춘 화질은 다음에 다시 시도)
+    try { S.qUser = localStorage.getItem('rv-quality-user') === '1'; const q = localStorage.getItem('rv-quality'); if (S.qUser && q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
+  }
+  poolInit();
+  setSeason(seasonNow());
+  // 가로수 자리: 미국·유럽은 흙과 테두리, 그 밖은 주철 덮개
+  {
+    const west = S.O.region === 'us' || S.O.region === 'eu';
+    if (!R_TEX.pit) R_TEX.pit = R.M.pit.map;
+    if (west && !R_TEX.soil) R_TEX.soil = TX.soilPit();
+    const map = west ? R_TEX.soil : R_TEX.pit;
+    if (R.M.pit.map !== map) { R.M.pit.map = map; R.M.pit.metalness = west ? 0 : 0.3; R.M.pit.roughness = west ? 0.95 : 0.6; R.M.pit.needsUpdate = true; }
+  }
+  // 직접 만든 랜드마크 (지도 건물 대신)
+  pt = performance.now();
+  S.lms = buildLandmarks(toLocal, R.M);
+  S.O.landmarks = S.lms.map((l) => ({ x: l.x, z: l.z, r: l.r }));
+  S.lmLabels = [];
+  for (const l of S.lms) {
+    R.scene.add(l.group);
+    const sp = makeLabel(l.name, 'landmark'); sp.position.set(l.x, l.top + 12, l.z);
+    R.scene.add(sp); S.lmLabels.push(sp);
+  }
+  perf('landmarks', pt);
   pt = performance.now(); setQuality(S.quality); perf('setQuality', pt);
   pt = performance.now(); setTime(S.timeKey); perf('setTime', pt);
   pt = performance.now(); attachMini(sel.lngLat); perf('attachMini', pt);
   applyCamera();
+  nearPool();
+  // 2) 셰이더 미리 만들기: 하늘·땅·후처리·주변 차와 사람 (여러 개를 동시에, 화면을 멈추지 않고)
+  pt = performance.now();
+  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples())]).then(() => perf('warm', pt));
   if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
   cancelAnimationFrame(S.raf);
   S.raf = requestAnimationFrame(loop);
 
-  const sid = session.id;
-  const first = neededTiles([0, 0], 500);
+  // 3) 첫 조각들 (일꾼이 만들고, 셰이더를 준비한 뒤 화면에 넣어요)
   let done = 0;
-  await Promise.all(first.map((t) => loadTile(t).then(() => { done++; if (sid === session.id) $('rvx-load-t').textContent = `주변을 3D로 만드는 중… ${done}/${first.length}`; })));
+  await Promise.all([warm, ...first.map((t) => loadTile(t).then(() => { done++; if (sid === session.id) $('rvx-load-t').textContent = `주변을 3D로 만드는 중… ${done}/${first.length}`; }))]);
   if (sid !== session.id) return;
   if (!S.graph.tiles.size) { $('rvx-load-t').textContent = '이 근처 지도를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.'; return; }
   // 고른 길 방향을 바라보며 시작
@@ -916,11 +1050,24 @@ async function open(sel) {
     S.cam.x = a[0] + (b[0] - a[0]) * seg.t; S.cam.z = a[1] + (b[1] - a[1]) * seg.t;
     if (sel.walk === false && seg.L.car) land = Math.max(VIEWS.street.dist, seg.L.hw * 1.2); // 차도라면 도로 가운데에서
   }
+  // 그림자용 셰이더는 미리 만들 수 없어서, 덮개 뒤에서 한 번 그려 만들어 둬요
+  pt = performance.now(); applyCamera(); render(); perf('prerender', pt);
+  await new Promise((r) => setTimeout(r, 0));
+  if (sid !== session.id) return;
   $('rvx-load').hidden = true;
   perf('firstTiles', PERF ? PERF.t0 : 0, { n: first.length });
   streamAround([S.cam.x, S.cam.z]);
   const yaw = S.cam.yaw; S.cam.yaw = yaw - 0.7; // 살짝 돌면서 내려앉기
   flyTo({ dist: land, pitch: VIEWS.street.pitch, yaw }, 2.8);
+}
+
+// 주변 차·사람 모델의 셰이더를 미리 만들려고 하나씩 만들어 보는 묶음 (화면에는 넣지 않아요)
+let _npc = null;
+function npcSamples() {
+  if (_npc) return _npc;
+  _npc = new THREE.Group();
+  _npc.add(makeCar(CAR_COLORS[0]), makePerson(SHIRTS[0], false));
+  return _npc;
 }
 
 function close() {
@@ -1051,12 +1198,13 @@ function loop(now) {
   const ms = now - S.last;
   const dt = Math.min(0.1, ms / 1000 || 0.016);
   S.last = now;
+  if (!$('rvx-load').hidden || S.busy) return; // 불러오는 화면이 덮고 있거나 셰이더를 준비하는 중: 그리지 않고 기다려요
   const pt = PERF ? performance.now() : 0, p0 = PERF ? R.renderer.info.programs.length : 0;
   step(dt);
   render();
   if (PERF) {
     const d = performance.now() - pt, p1 = R.renderer.info.programs.length;
-    if (d > 25 || p1 !== p0 || ms > 60) perf('frame', pt, { progs: p1 - p0, gap: Math.round(ms), anim: !!S.anim });
+    if (d > 25 || p1 !== p0 || ms > 60) perf('frame', pt, { progs: p1 - p0, gap: Math.round(ms), anim: !!S.anim, names: p1 > p0 ? R.renderer.info.programs.slice(p0).map((p) => p.name || p.cacheKey.slice(0, 40)) : undefined });
   }
   watchSpeed(ms);
 }
@@ -1124,7 +1272,7 @@ function step(dt) {
     all.sort((a, b) => a[0] - b[0]);
     R.lampLights.forEach((L, i) => {
       const l = all[i];
-      if (l) { L.position.set(l[1][0], 6.8, l[1][1]); L.visible = true; } else L.visible = false;
+      if (l) { L.position.set(l[1][0], 6.8, l[1][1]); L.intensity = 45; } else L.intensity = 0;
     });
   }
   // 그림자 상자와 안개를 보는 높이에 맞추기

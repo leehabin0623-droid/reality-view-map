@@ -2,7 +2,7 @@
 // 하늘 그대로 구우면 해 원반이 그늘 속까지 비춰서 그림자가 사라지고, 너무 파란 하늘빛이 그늘을 푸르게 물들여요.
 // 그래서 해 원반은 빼고(해는 그림자 있는 방향광이 맡아요), 덜 파란 하늘 + 지평선의 건물 띠 + 땅으로
 // "길 위에서 둘러본 주변"을 흉내 내요. 차 유리·도장에 건물 띠가 비쳐서 더 진짜 같아 보여요.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 
 const skyVS = /* glsl */`
   varying vec3 vDir;

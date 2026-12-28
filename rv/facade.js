@@ -1,7 +1,7 @@
 // 건물 외벽을 사진 없이 코드로 그려요.
 // 벽마다 건물 종류·층 높이·벽 길이를 넘겨 주면, 화면의 점 하나하나에서
 // 창문 자리, 벽돌·타일·돌 무늬, 움푹 들어간 창틀, 창 안쪽 방, 유리에 비친 하늘을 계산해요.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 
 export const ST = { GLASS: 0, OFFICE: 1, APT: 2, VILLA: 3, BRICK: 4, STUCCO: 5, STONE: 6, SHOP: 7 };
 

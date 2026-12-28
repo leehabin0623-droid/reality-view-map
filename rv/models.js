@@ -1,7 +1,8 @@
 // 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { carGeoms } from './cars.js?v=19';
+import { carGeoms } from './cars.js?v=20';
+import { tagGeoms } from './geom.js?v=20';
 
 const shared = {};
 const mats = {};
@@ -212,7 +213,7 @@ export function treeGeoms() {
     park: [0, 1].map((i) => branchTree(R, { ...park, h0: park.h0 * (0.9 + i * 0.25) })),
     pine: [conifer(R, 9, 2.4)]
   };
-  return shared.tree;
+  return tagGeoms(shared.tree, 'tree');
 }
 
 /** 오늘 날짜와 반구로 계절 (잎 색·잎 유무) */
@@ -231,7 +232,7 @@ export function signalGeoms() {
   const head = new THREE.BoxGeometry(1.5, 0.44, 0.32); head.translate(0, 6.05, 0);
   const lamp = new THREE.CircleGeometry(0.135, 18); // 앞(+z)을 바라봄
   shared.sig = { pole, arm, head, lamp, lampX: [-0.54, -0.18, 0.18, 0.54], lampY: 6.05, lampZ: 0.165 };
-  return shared.sig;
+  return tagGeoms(shared.sig, 'sig');
 }
 /* 보행 신호등: 낮은 기둥 + 세로 상자 (위 빨강, 아래 초록) */
 export function pedGeoms() {
@@ -240,11 +241,14 @@ export function pedGeoms() {
   const box = new THREE.BoxGeometry(0.38, 0.78, 0.22); box.translate(0, 2.75, 0);
   const lamp = new THREE.PlaneGeometry(0.27, 0.27);
   shared.ped = { pole, box, lamp, redY: 2.94, greenY: 2.56, lampZ: 0.112 };
-  return shared.ped;
+  return tagGeoms(shared.ped, 'ped');
 }
 /* 주차된 차 (많이 그려야 해서 면 수를 줄인 모양) */
 /** 주차 차: 차종별 가까운 모델(near)과 먼 모델(far) */
-export function parkedCarGeoms() { return carGeoms(); }
+export function parkedCarGeoms() {
+  if (!shared.car) shared.car = tagGeoms(carGeoms(), 'car');
+  return shared.car;
+}
 
 /* 골목 전봇대: 콘크리트 기둥 + 위쪽 가로대 + 골목 쪽으로 뻗은 가로등 */
 export function utilGeoms() {
@@ -255,7 +259,7 @@ export function utilGeoms() {
   const arm = new THREE.BoxGeometry(0.06, 0.06, 1.1); arm.translate(0, 6.3, -0.55);
   const head = new THREE.BoxGeometry(0.24, 0.1, 0.42); head.translate(0, 6.25, -1.1);
   shared.util = { pole, rig: mergeGeometries([cross, arm]), head };
-  return shared.util;
+  return tagGeoms(shared.util, 'util');
 }
 
 export function lampGeoms() {
@@ -264,7 +268,7 @@ export function lampGeoms() {
   const arm = new THREE.BoxGeometry(0.08, 0.08, 1.6); arm.translate(0, 7.9, -0.75);
   const head = new THREE.BoxGeometry(0.28, 0.1, 0.6); head.translate(0, 7.85, -1.45);
   shared.lamp = { pole, arm, head };
-  return shared.lamp;
+  return tagGeoms(shared.lamp, 'lamp');
 }
 
 /* ---------- 길가 소품 (정점 색 하나의 재질로 그려요) ---------- */
@@ -345,7 +349,7 @@ export function propGeoms() {
     return mergeGeometries([box.toNonIndexed(), rim.toNonIndexed(), at(vcol(bush, leaf), 0, 0.72, 0)]);
   };
   shared.props = { hyd: hydrant('#b3221b'), hydY: hydrant('#d6a21f'), bin: bin('#2f4d36'), binG: bin('#5a5f64'), sign, boll: bollard, man, rack, planter: planter('#3a3a3c', '#3d6b2e'), planterR: planter('#9a5236', '#4f7a34') };
-  return shared.props;
+  return tagGeoms(shared.props, 'props');
 }
 
 /** 현관 계단(k칸, 한 칸 18cm)과 양옆 검은 쇠 난간을 한 덩어리로. 벽은 z = 0, 계단은 +z 쪽으로 나와요.
@@ -377,5 +381,5 @@ export function stoopGeoms(k) {
   }
   for (const g of rail) parts.push(vcol(g, '#0d0d0d'));
   shared.stoop[k] = mergeGeometries(parts);
-  return shared.stoop[k];
+  return tagGeoms(shared.stoop[k], 'stoop.' + k);
 }
