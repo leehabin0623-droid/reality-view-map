@@ -56,6 +56,13 @@ const inJapan = ([lng, lat]) => lng >= 129.3 && lng <= 146 && lat >= 30.9 && lat
 
 /* ---------- 상태 ---------- */
 let R = null; // 렌더러 등 한 번만 만드는 것들
+/* 여는 속도 기록 (?perf=1 일 때만): window.rvPerf.log 에 단계별 시간(ms)을 남겨요 */
+const PERF = /[?&]perf=1(&|$)/.test(location.search) ? { t0: performance.now(), log: [] } : null;
+if (PERF) {
+  window.rvPerf = PERF;
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) PERF.log.push({ name: 'longtask', ms: Math.round(e.duration), at: Math.round(e.startTime - PERF.t0) }); }).observe({ type: 'longtask' }); } catch (e) { /* 무시 */ }
+}
+function perf(name, t0, extra) { if (PERF) PERF.log.push({ name, ms: +(performance.now() - t0).toFixed(1), at: Math.round(t0 - PERF.t0), ...extra }); }
 const S = {
   open: false, mode: 'car', sel: null, O: null, tiles: new Map(), graph: new Graph(), tileUrl: null,
   cam: { x: 0, z: 0, yaw: 0, pitch: 0.12, dist: 9 }, vel: [0, 0], anim: null, hold: false, vis: [0, 0],
@@ -620,11 +627,18 @@ function loadTile(t) {
   const entry = { state: 'loading', group: null, lamps: [] };
   entry.promise = (async () => {
     try {
+      let pt = performance.now();
       const buf = await fetchTile(t.tx, t.ty);
+      perf('fetch', pt, { key: t.key, kb: Math.round(buf.byteLength / 1024) });
       if (sid !== session.id) return;
       await new Promise((r) => setTimeout(r, 0));
+      pt = performance.now();
       const data = decodeTile(buf, WANT);
+      perf('decode', pt, { key: t.key });
+      pt = performance.now();
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
+      perf('build', pt, { key: t.key });
+      pt = performance.now();
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
       entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; entry.litter = res.litter; S.nearDirty = true;
       S.signT = 0; S.signForce = true;
@@ -633,6 +647,7 @@ function loadTile(t) {
       if (realShown()) setBldVis(res.group, false);
       R.scene.add(res.group);
       S.graph.addTile(t.key, res.lines, res.names, res.blds);
+      perf('attach', pt, { key: t.key });
       entry.state = 'ready';
     } catch (err) {
       console.error(err);
@@ -829,9 +844,12 @@ let mapState = null, marker = null, miniHandler = null;
 
 async function open(sel) {
   if (S.open) return;
+  if (PERF) { PERF.t0 = performance.now(); PERF.log.length = 0; }
+  let pt = performance.now();
   if (!document.getElementById('rvx')) buildUI();
   if (!R) {
     initRenderer();
+    perf('initRenderer', pt);
     // 직접 고른 화질만 기억해요 (자동으로 낮춘 화질은 다음에 다시 시도)
     try { S.qUser = localStorage.getItem('rv-quality-user') === '1'; const q = localStorage.getItem('rv-quality'); if (S.qUser && q && QUALITY[q]) S.quality = q; } catch (e) { /* 무시 */ }
   }
@@ -851,6 +869,7 @@ async function open(sel) {
   }
   S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
+  pt = performance.now();
   S.lms = buildLandmarks(toLocal, R.M);
   S.O.landmarks = S.lms.map((l) => ({ x: l.x, z: l.z, r: l.r }));
   S.lmLabels = [];
@@ -860,6 +879,7 @@ async function open(sel) {
     R.scene.add(sp); S.lmLabels.push(sp);
   }
   S.leftHand = isLeftHand(sel.lngLat);
+  perf('landmarks', pt);
   // 처음엔 하늘 높이에서 내려다보다가, 주변이 다 만들어지면 거리 높이로 내려앉아요
   S.cam = { x: 0, z: 0, yaw: 0, pitch: 1.2, dist: 520 };
   S.vel = [0, 0]; S.anim = null; S.hold = false; S.vis = [0, 0];
@@ -871,9 +891,9 @@ async function open(sel) {
   $('rvx-load').hidden = false; $('rvx-load-t').textContent = '주변을 3D로 만드는 중…';
   $('rvx-name').textContent = S.roadName || (sel.walk ? '보행로' : '이름 없는 도로');
   $('rvx-sub').textContent = sel.walk ? '인도에서 둘러보기' : '도로에서 둘러보기';
-  setQuality(S.quality);
-  setTime(S.timeKey);
-  attachMini(sel.lngLat);
+  pt = performance.now(); setQuality(S.quality); perf('setQuality', pt);
+  pt = performance.now(); setTime(S.timeKey); perf('setTime', pt);
+  pt = performance.now(); attachMini(sel.lngLat); perf('attachMini', pt);
   applyCamera();
   if (REAL_TEST) startReal(sel, session.id);
   S.last = performance.now();
@@ -897,6 +917,7 @@ async function open(sel) {
     if (sel.walk === false && seg.L.car) land = Math.max(VIEWS.street.dist, seg.L.hw * 1.2); // 차도라면 도로 가운데에서
   }
   $('rvx-load').hidden = true;
+  perf('firstTiles', PERF ? PERF.t0 : 0, { n: first.length });
   streamAround([S.cam.x, S.cam.z]);
   const yaw = S.cam.yaw; S.cam.yaw = yaw - 0.7; // 살짝 돌면서 내려앉기
   flyTo({ dist: land, pitch: VIEWS.street.pitch, yaw }, 2.8);
@@ -998,7 +1019,7 @@ function updateCamera(dt) {
     for (const k of ['x', 'z', 'pitch']) c[k] = A.from[k] + (A.to[k] - A.from[k]) * e;
     c.dist = Math.exp(Math.log(A.from.dist) + (Math.log(A.to.dist) - Math.log(A.from.dist)) * e);
     c.yaw = A.from.yaw + angDiff(A.from.yaw, A.to.yaw) * e;
-    if (A.t >= 1) S.anim = null;
+    if (A.t >= 1) { S.anim = null; perf('flyEnd', PERF ? PERF.t0 : 0); }
   }
   // 손을 뗀 뒤 미끄러지듯 멈추기
   if (S.vel[0] || S.vel[1]) {
@@ -1030,8 +1051,13 @@ function loop(now) {
   const ms = now - S.last;
   const dt = Math.min(0.1, ms / 1000 || 0.016);
   S.last = now;
+  const pt = PERF ? performance.now() : 0, p0 = PERF ? R.renderer.info.programs.length : 0;
   step(dt);
   render();
+  if (PERF) {
+    const d = performance.now() - pt, p1 = R.renderer.info.programs.length;
+    if (d > 25 || p1 !== p0 || ms > 60) perf('frame', pt, { progs: p1 - p0, gap: Math.round(ms), anim: !!S.anim });
+  }
   watchSpeed(ms);
 }
 
