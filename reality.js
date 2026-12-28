@@ -1,17 +1,17 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=18';
-import { decodeTile } from './rv/mvt.js?v=18';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=18';
-import { Y_ROAD } from './rv/streets.js?v=18';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=18';
-import * as TX from './rv/textures.js?v=18';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=18';
-import { buildLandmarks } from './rv/landmarks.js?v=18';
-import { SignBoard } from './rv/signs.js?v=18';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=18';
-import { makeEnv } from './rv/env.js?v=18';
+import { Post } from './rv/post.js?v=19';
+import { decodeTile } from './rv/mvt.js?v=19';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=19';
+import { Y_ROAD } from './rv/streets.js?v=19';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=19';
+import * as TX from './rv/textures.js?v=19';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=19';
+import { buildLandmarks } from './rv/landmarks.js?v=19';
+import { SignBoard } from './rv/signs.js?v=19';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=19';
+import { makeEnv } from './rv/env.js?v=19';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -425,7 +425,11 @@ function initRenderer() {
     // 길가 소품(정점 색), 맨홀(찻길 위에 살짝 띄움), 현관 계단, 검은 쇠 난간
     prop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0.25 }),
     manhole: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    stoop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }), // 계단(돌 색)과 검은 난간
+    stoop: new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.85 }), // 계단(돌 색)과 검은 난간, 처마 돌림띠
+    // 비상계단 (구멍 뚫린 무늬, 그림자도 무늬대로)
+    fe: new THREE.MeshStandardMaterial({ map: TX.fireEscape(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.3 }),
+    // 가을 낙엽 (바닥에 붙은 작은 잎, 나무마다 색)
+    litter: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
   };
 
   M.leafEver.map = M.leaf.map; // 늘푸른나무는 언제나 잎
@@ -439,7 +443,7 @@ function initRenderer() {
   scene.add(signs.mesh);
   R = { cursor, renderer, scene, camera, sky, env, pmrem, hemi, sun, stars, ground, lampLights, M, signs, post: null, envRT: null };
   // 직접 그린 건물에 쓰는 재질 (실사 건물을 켜면 이것들을 숨겨요)
-  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop]);
+  R.bldMats = new Set([M.fac, M.roof, M.mech, M.pad, M.beacon, M.stoop, M.fe]);
   roadWear(M.asphalt); roadWear(M.flush);
 }
 
@@ -622,7 +626,7 @@ function loadTile(t) {
       const data = decodeTile(buf, WANT);
       const res = buildTile(data, Z, t.tx, t.ty, S.O, R.M);
       if (sid !== session.id || !S.tiles.has(t.key)) { disposeGroup(res.group); return; }
-      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; S.nearDirty = true;
+      entry.group = res.group; entry.lamps = res.lamps; entry.chunks = res.chunks; entry.signs = res.signs; entry.parked = res.parked; entry.crowns = res.crowns; entry.litter = res.litter; S.nearDirty = true;
       S.signT = 0; S.signForce = true;
       entry.labels = res.labels.map((l) => { const sp = makeLabel(l.name, l.cls); sp.position.set(l.x, l.y, l.z); res.group.add(sp); return sp; });
       tagBld(res.group);
@@ -813,7 +817,10 @@ function setSeason(k) {
   if (k === 'winter' && !R_TEX.twigs) R_TEX.twigs = TX.twigs();
   const map = k === 'winter' ? R_TEX.twigs : R_TEX.leaves;
   if (M.leaf.map !== map) { M.leaf.map = map; M.leaf.alphaTest = k === 'winter' ? 0.3 : 0.42; M.leaf.needsUpdate = true; }
-  if (changed) for (const e of S.tiles.values()) if (e.crowns) recolorCrowns(e.crowns, k);
+  if (changed) {
+    for (const e of S.tiles.values()) if (e.crowns) recolorCrowns(e.crowns, k);
+    if (S.tiles.size) updateChunks(); // 가을 낙엽 켜고 끄기
+  }
   const b = $('rvx-season');
   if (b) b.textContent = SEASONS[k];
 }
@@ -834,6 +841,14 @@ async function open(sel) {
   S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
   S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
   setSeason(seasonNow());
+  // 가로수 자리: 미국·유럽은 흙과 테두리, 그 밖은 주철 덮개
+  {
+    const west = S.O.region === 'us' || S.O.region === 'eu';
+    if (!R_TEX.pit) R_TEX.pit = R.M.pit.map;
+    if (west && !R_TEX.soil) R_TEX.soil = TX.soilPit();
+    const map = west ? R_TEX.soil : R_TEX.pit;
+    if (R.M.pit.map !== map) { R.M.pit.map = map; R.M.pit.metalness = west ? 0 : 0.3; R.M.pit.roughness = west ? 0.95 : 0.6; R.M.pit.needsUpdate = true; }
+  }
   S.O.leftHand = isLeftHand(sel.lngLat);
   // 직접 만든 랜드마크 (지도 건물 대신)
   S.lms = buildLandmarks(toLocal, R.M);
@@ -1124,11 +1139,12 @@ function step(dt) {
 
 /* ---------- 나무·주차 차량 칸: 멀면 빼고, 가까울 때만 그림자 ---------- */
 function updateChunks() {
-  const c = S.cam, far = { tree: Math.max(650, c.dist * 3.5), car: Math.max(320, c.dist * 2), prop: Math.max(200, c.dist * 1.6) };
+  const c = S.cam, far = { tree: Math.max(650, c.dist * 3.5), car: Math.max(320, c.dist * 2), prop: Math.max(200, c.dist * 1.6), trim: 130, litter: S.O.season === 'autumn' ? Math.max(110, c.dist * 1.2) : -1 };
   const shadow = S.shadowExt + 120;
+  far.treeNear = 60; // 이 안쪽 칸의 나무만 잔가지까지 (나머지는 굵은 가지만)
   for (const e of S.tiles.values()) for (const k of e.chunks || []) {
     const d = Math.max(0, Math.hypot(k.x - c.x, k.z - c.z) - k.r);
-    k.mesh.visible = d < far[k.kind];
+    k.mesh.visible = k.kind === 'treeFar' ? d >= far.treeNear && d < far.tree : d < far[k.kind];
     k.mesh.castShadow = k.cast && d < shadow;
   }
 }

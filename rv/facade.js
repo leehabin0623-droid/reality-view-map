@@ -111,7 +111,7 @@ const U = {
   fShop: { value: 0.5 } // 가게·로비 안 밝기
 };
 const TIME_U = {
-  day: { skyH: [2.2, 2.4, 2.6], skyZ: [0.55, 0.8, 1.35], bld: [0.3, 0.31, 0.33], gnd: [0.2, 0.2, 0.2], amb: 0.05, lit: 0.08, litP: 0.3, shop: 0.4 },
+  day: { skyH: [2.2, 2.4, 2.6], skyZ: [0.55, 0.8, 1.35], bld: [0.22, 0.2, 0.19], gnd: [0.12, 0.12, 0.12], amb: 0.028, lit: 0.08, litP: 0.3, shop: 0.4 },
   sunset: { skyH: [1.9, 1.15, 0.7], skyZ: [0.35, 0.4, 0.62], bld: [0.18, 0.15, 0.14], gnd: [0.1, 0.08, 0.07], amb: 0.03, lit: 0.55, litP: 0.75, shop: 0.6 },
   night: { skyH: [0.035, 0.045, 0.08], skyZ: [0.01, 0.015, 0.032], bld: [0.025, 0.025, 0.035], gnd: [0.02, 0.02, 0.025], amb: 0.0, lit: 0.65, litP: 1.0, shop: 0.55 }
 };
@@ -365,10 +365,18 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
         // 계단 높이 아래: 반지하 벽 (조금 짙게)
         fAlb *= 0.84;
       } else if (bi == door && L > 3.5) {
-        wmin = vec2(bw * 0.5 - 0.55, raise); wmax = vec2(bw * 0.5 + 0.55, raise + 2.35);
-        rk = 0.0; rdep = 0.22; rD = 2.0; rH = 2.6; rW = 1.1; rX0 = wmin.x; rY0 = raise;
+        wmin = vec2(bw * 0.5 - 0.55, raise); wmax = vec2(bw * 0.5 + 0.55, raise + 2.75);
+        rk = 0.0; rdep = 0.22; rD = 2.0; rH = 2.9; rW = 1.1; rX0 = wmin.x; rY0 = raise;
         lit = 0.0; F0w = 0.02; idF = 700.0;
         open = 2.0; // 문
+        // 문틀(돌·흰 나무)과 위쪽 처마 장식
+        vec3 sc = st == 4 ? mix(vec3(0.75, 0.72, 0.65), frameC, 0.5) : base * 1.12 + 0.04;
+        float sur = fBox(p, vec2(wmin.x - 0.16, raise), vec2(wmax.x + 0.16, wmax.y + 0.12), fw) * (1.0 - fBox(p, wmin, wmax, fw));
+        float hood = fBox(p, vec2(wmin.x - 0.3, wmax.y + 0.12), vec2(wmax.x + 0.3, wmax.y + 0.4), fw);
+        float hoodSh = fBox(p, vec2(wmin.x - 0.3, wmax.y + 0.02), vec2(wmax.x + 0.3, wmax.y + 0.12), fw) * (1.0 - sur);
+        fAlb = mix(fAlb, sc, max(sur, hood));
+        fAlb *= 1.0 - 0.35 * hoodSh;
+        fH = mix(fH, 0.8, max(sur, hood));
       } else {
         float ww = bw * winF;
         wmin = vec2((bw - ww) * 0.5, sill + 0.35 + raise); wmax = vec2((bw + ww) * 0.5, min(sill + 0.35 + raise + winH, gh - 0.35));
@@ -450,16 +458,48 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
       } else {
         // 유리 위 창틀·창살
         vec2 gl = g;
-        float fr = 1.0 - fBox(gl, wmin + 0.055, wmax - 0.055, fw);
-        if (mull > 1.5) fr = max(fr, 1.0 - smoothstep(0.02, 0.02 + fw, abs(gl.x - (wmin.x + wmax.x) * 0.5)));
+        bool house = st >= 2 && st <= 6 && rk < 1.5 && open < 1.5;
+        float fT = house ? 0.075 : 0.055; // 창틀 두께
+        float fr = 1.0 - fBox(gl, wmin + fT, wmax - fT, fw);
+        if (house && !shop) {
+          // 오르내리닫이 창: 가운데 가로 창틀(두 짝이 만나는 곳)과 건물마다 다른 창살 (6분할·2분할·통유리)
+          float ww = wmax.x - wmin.x, wh = wmax.y - wmin.y;
+          float my = wmin.y + wh * 0.53;
+          fr = max(fr, 1.0 - smoothstep(0.035, 0.035 + fw, abs(gl.y - my)));
+          float sk = fh1(sd * 4.9 + 0.3);
+          float nx = sk < 0.38 ? 3.0 : sk < 0.68 ? 2.0 : 1.0, ny = sk < 0.38 ? 2.0 : 1.0;
+          float inner = fBox(gl, wmin + fT, wmax - fT, fw);
+          if (nx > 1.5) { float px = (gl.x - wmin.x - fT) / (ww - 2.0 * fT) * nx; fr = max(fr, inner * (1.0 - smoothstep(0.014, 0.014 + fw, abs(fract(px + 0.5) - 0.5) * (ww - 2.0 * fT) / nx))); }
+          if (ny > 1.5) {
+            float lo = gl.y < my ? wmin.y + fT : my, hi = gl.y < my ? my : wmax.y - fT;
+            float py = (gl.y - lo) / max(0.1, hi - lo) * ny;
+            fr = max(fr, inner * (1.0 - smoothstep(0.014, 0.014 + fw, abs(fract(py + 0.5) - 0.5) * (hi - lo) / ny)));
+          }
+        } else if (mull > 1.5) fr = max(fr, 1.0 - smoothstep(0.02, 0.02 + fw, abs(gl.x - (wmin.x + wmax.x) * 0.5)));
         if (st == 0) fr = max(fr, 1.0 - smoothstep(0.025, 0.025 + fw, abs(gl.y - (wmax.y - 0.6))) * step(0.5, fract(sd * 3.0)));
         if (open > 1.5) {
-          // 문: 나무·금속 판
-          vec3 dc = mix(vec3(0.22, 0.14, 0.09), vec3(0.12, 0.13, 0.14), r2);
-          float pane = fBox(gl, vec2(wmin.x + 0.2, wmin.y + 1.3), vec2(wmax.x - 0.2, wmax.y - 0.2), fw);
-          col = mix(dc, vec3(0.05), pane * 0.6);
-          rough = 0.5;
-          emitW = vec3(0.0);
+          // 문: 두 짝 나무문(판 무늬) + 위쪽 채광창
+          vec3 dc = r2 < 0.3 ? vec3(0.03, 0.03, 0.035) : r2 < 0.55 ? vec3(0.16, 0.07, 0.04) : r2 < 0.75 ? vec3(0.04, 0.1, 0.07) : vec3(0.3, 0.06, 0.05);
+          float tr = wmax.y - 0.48; // 채광창 아래
+          if (gl.y > tr) {
+            float glz = fBox(gl, vec2(wmin.x + 0.07, tr + 0.07), wmax - 0.07, fw);
+            col = mix(frameC * 0.8, vec3(0.02), glz);
+            float cosT = clamp(vt.z, 0.0, 1.0);
+            emitW = (fRefl(Rw, sd, y) * (0.05 + 0.95 * pow(1.0 - cosT, 5.0)) + vec3(0.01)) * glz;
+            rough = mix(0.45, 0.06, glz); glk = glz;
+          } else {
+            float mid = (wmin.x + wmax.x) * 0.5;
+            float leafX = gl.x < mid ? gl.x - wmin.x : gl.x - mid; // 한 짝 안의 가로 위치
+            float lw = (wmax.x - wmin.x) * 0.5;
+            float pn = max(fBox(vec2(leafX, gl.y), vec2(0.1, wmin.y + 0.25), vec2(lw - 0.1, wmin.y + 1.0), fw), fBox(vec2(leafX, gl.y), vec2(0.1, wmin.y + 1.18), vec2(lw - 0.1, tr - 0.15), fw));
+            float seam = 1.0 - smoothstep(0.008, 0.008 + fw, abs(gl.x - mid));
+            col = dc * (1.0 - 0.35 * pn) * (1.0 - 0.6 * seam);
+            col = mix(col, vec3(0.6, 0.5, 0.3), (1.0 - smoothstep(0.02, 0.02 + fw, length(gl - vec2(mid + 0.08, wmin.y + 1.05)))) * 0.9); // 손잡이
+            rough = 0.45;
+            emitW = vec3(0.0);
+          }
+          fr = 1.0 - fBox(gl, wmin + 0.06, wmax - 0.06, fw);
+          fr = max(fr, 1.0 - smoothstep(0.03, 0.03 + fw, abs(gl.y - tr)));
         } else {
           // 방 안 + 비침
           float idw = idF + floor(L * 13.0) + floor(sd * 1000.0) * 0.37;
@@ -476,7 +516,7 @@ vec3 fAlb; float fRough = 0.85; float fH = 0.0; vec3 fNT = vec3(0.0, 0.0, 1.0); 
             float cur = step(0.6, fh2(vec2(idw, 9.0))) * (1.0 - smoothstep(0.22, 0.24, min(gl.x - wmin.x, wmax.x - gl.x)));
             float cb = max(bArea, cur);
             vec3 cloth = mix(vec3(0.85, 0.82, 0.75), vec3(0.7, 0.62, 0.52), fh2(vec2(idw, 2.0)));
-            inside = mix(inside, cloth * (fAmb * 0.9 + fLit * isLit * vec3(1.0, 0.8, 0.55) * 0.55), cb);
+            inside = mix(inside, cloth * (fAmb * 2.6 + fLit * isLit * vec3(1.0, 0.8, 0.55) * 0.55), cb);
           }
           float cosT = clamp(vt.z, 0.0, 1.0);
           float F = F0w + (1.0 - F0w) * pow(1.0 - cosT, 5.0);
@@ -554,6 +594,6 @@ export function facadeMaterial() {
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += fEmit;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectSpecular )\n  radiance *= 1.0 - fGl;\n#endif');
   };
-  m.customProgramCacheKey = () => 'rv-facade-2';
+  m.customProgramCacheKey = () => 'rv-facade-3';
   return m;
 }

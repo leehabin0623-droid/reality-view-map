@@ -1,13 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from 'three';
-import { polygons, clipLine, clipRing } from './mvt.js?v=18';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=18';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=18';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=18';
-import { carTypeOf } from './cars.js?v=18';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=18';
-import { buildStreets, Y_ROAD } from './streets.js?v=18';
-import { placeSigns } from './signs.js?v=18';
+import { polygons, clipLine, clipRing } from './mvt.js?v=19';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=19';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=19';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=19';
+import { carTypeOf } from './cars.js?v=19';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify } from './geom.js?v=19';
+import { buildStreets, Y_ROAD } from './streets.js?v=19';
+import { placeSigns } from './signs.js?v=19';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]
@@ -52,6 +52,24 @@ const beaconGeo = () => _bg || (_bg = new THREE.OctahedronGeometry(0.5)); // 작
  * @returns {{group:THREE.Group, lines:Array, names:Array, lamps:Array}}
  */
 /** 잎 색: 계절·지역·늘푸른나무 여부와 나무마다 고정된 난수 세 개(rr)로 */
+// 처마 까치발 한 개: 폭 0.12m, 높이 0.32m (y -0.32~0), 깊이 1 (z 0~1, 인스턴스에서 늘려요)
+let _bracket = null;
+function bracketGeom() {
+  if (_bracket) return _bracket;
+  const P = [], N = [], C = [];
+  const quad = (a, b, c, d, n, k) => { for (const p of [a, b, c, a, c, d]) { P.push(...p); N.push(...n); C.push(k, k, k); } };
+  const w = 0.06, h = -0.32;
+  quad([-w, h, 1], [w, h, 1], [w, 0, 1], [-w, 0, 1], [0, 0, 1], 1); // 앞
+  quad([w, h, 0], [w, 0, 0], [w, 0, 1], [w, h, 1], [1, 0, 0], 0.8); // 옆
+  quad([-w, h, 1], [-w, 0, 1], [-w, 0, 0], [-w, h, 0], [-1, 0, 0], 0.8);
+  quad([-w, h, 0], [w, h, 0], [w, h, 1], [-w, h, 1], [0, -1, 0], 0.62); // 밑
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  return (_bracket = g);
+}
+
 export function leafColor(season, east, ever, rr, c = new THREE.Color()) {
   const [r, a, b] = rr;
   if (ever) return c.setHSL(0.3 + r * 0.06, 0.35 + a * 0.15, 0.36 + b * 0.1);
@@ -87,7 +105,7 @@ export function buildTile(data, tz, tx, ty, O, M) {
   const R = rng(seed);
 
   const B = {
-    fac: new FBuf(), roofs: new Buf(true), mech: new Buf(true), pad: new Buf(),
+    fac: new FBuf(), roofs: new Buf(true), mech: new Buf(true), pad: new Buf(), trim: new Buf(true), fe: new Buf(),
     asphalt: new Buf(), flush: new Buf(), sidewalk: new Buf(), path: new Buf(), white: new Buf(), whiteFlush: new Buf(), yellow: new Buf(), blue: new Buf(),
     curb: new Buf(), curbTop: new Buf(), tactile: new Buf(), pit: new Buf(),
     grass: new Buf(), wood: new Buf(), sand: new Buf(), pitch: new Buf(), track: new Buf(), water: new Buf(), rail: new Buf(), plaza: new Buf()
@@ -346,7 +364,57 @@ export function buildTile(data, tz, tx, ty, O, M) {
   const signs = placeSigns(pois, (x, z) => bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG)) || [], st.onRoad);
 
   const stoops = [];
+  const planters = [];
   const west = O.region === 'us' || O.region === 'eu';
+  // 네 점 사각형 (양면 재질용, 법선 n, uv 네 개)
+  const quad4 = (buf, P, n, uv, col) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) buf.v(P[k][0], P[k][1], P[k][2], n[0], n[1], n[2], uv[k][0], uv[k][1], col);
+  };
+  // 처마 돌림띠: 벽 a→b 꼭대기에서 바깥(nx,nz)으로 d 만큼 튀어나온 상자 + 아래 받침(까치발)
+  const cornice = (a, b, nx, nz, y1, h, d, col, colD) => {
+    const T = B.trim, y0 = y1 - h;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / len, tz = (b[1] - a[1]) / len;
+    const ea = [a[0] - tx * 0.12, a[1] - tz * 0.12], eb = [b[0] + tx * 0.12, b[1] + tz * 0.12];
+    const A = [ea[0] + nx * d, ea[1] + nz * d], Bp = [eb[0] + nx * d, eb[1] + nz * d];
+    T.wall(A, Bp, y0 + h * 0.35, y1, nx, nz, 0, 1, col); // 앞면 (위쪽 굵은 띠)
+    const A2 = [ea[0] + nx * d * 0.7, ea[1] + nz * d * 0.7], B2 = [eb[0] + nx * d * 0.7, eb[1] + nz * d * 0.7];
+    T.wall(A2, B2, y0, y0 + h * 0.35, nx, nz, 0, 1, colD); // 아래 띠 (조금 안쪽, 그늘진 색)
+    T.quadUp([ea, eb, Bp, A], y1, [[0, 0], [1, 0], [1, 1], [0, 1]], col);
+    // 밑면 (아래를 봐요)
+    const dn = (P, y) => { for (const k of [0, 2, 1, 0, 3, 2]) T.v(P[k][0], y, P[k][1], 0, -1, 0, 0, 0, colD); };
+    dn([ea, eb, Bp, A], y0 + h * 0.35); dn([ea, eb, B2, A2], y0);
+    T.wall(ea, A, y0, y1, -tx, -tz, 0, 1, colD); T.wall(Bp, eb, y0, y1, tx, tz, 0, 1, colD);
+    // 까치발: 0.9m 마다 작은 받침. 수가 아주 많아서 한 덩어리에 넣지 않고, 가까운 칸에서만 그리는 인스턴스로 모아요
+    const nB = Math.max(2, Math.round(len / 0.9)), yaw = Math.atan2(nx, nz);
+    for (let i = 0; i <= nB; i++) {
+      const t = i / nB;
+      brackets.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, yaw, y0, d * 0.68, col]);
+    }
+  };
+  const brackets = [];
+  // 비상계단 (뉴욕 벽돌집): 층마다 철망 발판 + 난간 + 아래층으로 내려가는 계단, 맨 아래는 접이식 사다리
+  // P(u): 벽 위 가로 위치 u 의 점. 무늬는 한 장의 그림을 띠로 나눠 써요 (난간 0.7~0.98, 발판 0.38~0.62, 계단 0.04~0.3)
+  const fireEscape = (P, nx, nz, tx, tz, u0, u1, floors) => {
+    const F = B.fe, Wd = u1 - u0;
+    const at = (u, out, y) => { const p = P(u); return [p[0] + nx * out, y, p[1] + nz * out]; };
+    const RL = [0.7, 0.98], GR = [0.38, 0.62], SR = [0.04, 0.3];
+    floors.forEach((y, k) => {
+      const yp = y + 0.03;
+      quad4(F, [at(u0, 0.05, yp), at(u1, 0.05, yp), at(u1, 0.95, yp), at(u0, 0.95, yp)], [0, 1, 0], [[0, GR[0]], [Wd, GR[0]], [Wd, GR[1]], [0, GR[1]]]);
+      quad4(F, [at(u0, 0.95, yp), at(u1, 0.95, yp), at(u1, 0.95, yp + 0.95), at(u0, 0.95, yp + 0.95)], [nx, 0, nz], [[0, RL[0]], [Wd / 1.6, RL[0]], [Wd / 1.6, RL[1]], [0, RL[1]]]);
+      for (const u of [u0, u1]) quad4(F, [at(u, 0.05, yp), at(u, 0.95, yp), at(u, 0.95, yp + 0.95), at(u, 0.05, yp + 0.95)], [tx, 0, tz], [[0, RL[0]], [0.9 / 1.6, RL[0]], [0.9 / 1.6, RL[1]], [0, RL[1]]]);
+      if (k > 0) {
+        // 아래 발판에서 이 발판으로 오르는 계단 (층마다 방향을 바꿔요)
+        const yl = floors[k - 1] + 0.03, run = Math.min(Wd - 0.5, (yp - yl) * 0.85);
+        const s0 = k % 2 ? u0 + 0.25 : u1 - 0.25, s1 = k % 2 ? s0 + run : s0 - run;
+        quad4(F, [at(s0, 0.4, yl), at(s1, 0.4, yp), at(s1, 0.88, yp), at(s0, 0.88, yl)], [0, 0.7, 0], [[0, SR[0]], [run / 1.6, SR[0]], [run / 1.6, SR[1]], [0, SR[1]]]);
+      } else {
+        // 맨 아래: 길 쪽으로 내려가는 접이식 사다리 (반쯤 올려 둔 모습)
+        const s0 = u1 - 0.7, s1 = u1 - 0.25;
+        quad4(F, [at(s0, 0.9, yp - 1.9), at(s1, 0.9, yp - 1.9), at(s1, 0.9, yp), at(s0, 0.9, yp)], [nx, 0, nz], [[0, SR[0]], [0, SR[1]], [1.9 / 2.4, SR[1]], [1.9 / 2.4, SR[0]]]); // 사다리는 세로로 계단 무늬
+      }
+    });
+  };
   const BAYW = [1.5, 3.0, 3.3, 2.6, 2.2, 2.6, 2.4, 3.0]; // facade.js 종류별 창 칸 폭과 같게
   /* 외벽: 1층 가게는 실제 가게(간판)가 있는 벽과 큰길을 보는 벽에만 */
   const COMM = O.region === 'kr' || O.region === 'jp' ? new Set(['trunk', 'primary', 'secondary', 'tertiary']) : new Set(['primary', 'secondary']);
@@ -407,11 +475,68 @@ export function buildTile(data, tz, tx, ty, O, M) {
         bOf = (ri, i) => (ri === 0 && doors.has(i) ? [...doors.get(i), raise] : [0, -1, raise]);
         bIn = () => [0, -1, raise];
         const col = O.region === 'us' && r.style === ST.BRICK && RS() < 0.5 ? 0 : (RS() * 3) | 0;
-        for (const [px, pz, nx, nz] of found) stoops.push([px, pz, Math.atan2(nx, nz), want, col]);
+        for (const [px, pz, nx, nz] of found) {
+          stoops.push([px, pz, Math.atan2(nx, nz), want, col]);
+          // 계단 옆 화분 (벽에 붙여서)
+          for (const sd of [1, -1]) {
+            if (RS() > 0.45) continue;
+            const qx = px + nx * 0.4 + nz * sd * 1.35, qz = pz + nz * 0.4 - nx * sd * 1.35;
+            if (st.onRoad(qx, qz, 0.6) || inBld(qx, qz)) continue;
+            st.props.push([qx, qz, Math.atan2(nx, nz), RS() < 0.5 ? 'planter' : 'planterR']);
+          }
+        }
       }
     }
     fwalls(B.fac, r.rings, r.clipped, r.bottom, r.yA, [r.style, r.seed, r.fh, r.yA], r.cp, shops, bOf);
     if (r.inner) fwalls(B.fac, r.inner, null, r.yA, r.top, [r.style, r.seed, r.fh, r.top], r.cp, null, bIn);
+    // 길을 보는 벽 꼭대기의 처마 돌림띠 (미국·유럽 벽돌·돌·회벽 저층 건물)
+    if (west && r.bottom < 1 && r.yA >= 6 && r.yA <= 32 && (r.style === ST.BRICK || r.style === ST.STONE || r.style === ST.STUCCO)) {
+      const RC = rng((Math.floor(r.seed * 1e9) ^ 0x51ed27) >>> 0);
+      if (RC() < (O.region === 'us' ? 0.85 : 0.6)) {
+        const ring = r.rings[0], sg = Math.sign(areaOf(ring)) || 1, flat = r.clipped && r.clipped[0];
+        const pick = RC();
+        const hex = r.style === ST.BRICK ? (pick < 0.55 ? '#2e2925' : pick < 0.85 ? '#d8d0c0' : '#5a4636') : r.style === ST.STONE ? '#cbc2ae' : '#e4ddcf';
+        const col = new THREE.Color(hex), colD = col.clone().multiplyScalar(0.62);
+        const h = r.style === ST.BRICK ? 0.55 + RC() * 0.25 : 0.4 + RC() * 0.2;
+        for (let i = 0; i < ring.length; i++) {
+          const j = (i + 1) % ring.length;
+          if (flat) {
+            const pa = [flat[i * 2], flat[i * 2 + 1]], pb = [flat[j * 2], flat[j * 2 + 1]];
+            if ((pa[0] <= 0 && pb[0] <= 0) || (pa[0] >= E && pb[0] >= E) || (pa[1] <= 0 && pb[1] <= 0) || (pa[1] >= E && pb[1] >= E)) continue;
+          }
+          const a = ring[i], c = ring[j];
+          const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz);
+          if (len < 3) continue;
+          const nx = (sg > 0 ? dz : -dz) / len, nz = (sg > 0 ? -dx : dx) / len;
+          const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2;
+          if (![3, 6, 10, 14].some((k) => st.roadAt(mx + nx * k, mz + nz * k, 0.3))) continue;
+          cornice(a, c, nx, nz, r.yA, h, r.style === ST.BRICK ? 0.42 : 0.3, col, colD);
+        }
+      }
+    }
+    // 비상계단: 뉴욕 벽돌 저층 아파트 (4~7층), 문이 있는 길 쪽 벽에서 문과 떨어진 두 칸
+    if (O.region === 'us' && bOf && r.style === ST.BRICK && r.yA >= 11 && r.yA <= 27) {
+      const RF = rng((Math.floor(r.seed * 1e9) ^ 0x7f4a7c15) >>> 0);
+      if (RF() < 0.55) {
+        const ring = r.rings[0], sg = Math.sign(areaOf(ring)) || 1;
+        for (let i = 0; i < ring.length; i++) {
+          const bv = bOf(0, i);
+          if (bv[1] < 0 || bv[0] < 3) continue;
+          const [nb, bay, raise] = bv;
+          const a = ring[i], c = ring[(i + 1) % ring.length];
+          const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz);
+          const nx = (sg > 0 ? dz : -dz) / len, nz = (sg > 0 ? -dx : dx) / len;
+          const fwd = dx * nz - dz * nx >= 0;
+          const P = (u) => { const t = fwd ? u / len : 1 - u / len; return [a[0] + dx * t, a[1] + dz * t]; };
+          const tx = (fwd ? dx : -dx) / len, tz = (fwd ? dz : -dz) / len;
+          const bw = len / nb, b0 = bay < nb / 2 ? nb - 2 : 0;
+          const fhh = r.fh, gh = fhh + raise, floors = [];
+          for (let y = gh; y + 2.7 < r.yA - 1.0; y += fhh) floors.push(y);
+          if (floors.length >= 2) fireEscape(P, nx, nz, tx, tz, b0 * bw + 0.15, (b0 + 2) * bw - 0.15, floors);
+          break;
+        }
+      }
+    }
   }
 
   /* 랜드마크 이름 표지 */
@@ -463,6 +588,8 @@ export function buildTile(data, tz, tx, ty, O, M) {
   add(B.fac, M.fac, { cast: true });
   add(B.roofs, M.roof, { cast: true });
   add(B.mech, M.mech, { cast: true });
+  add(B.trim, M.stoop, { cast: true });
+  add(B.fe, M.fe, { cast: true });
   add(B.pad, M.pad);
   if (beacons.length) {
     const bm = new THREE.InstancedMesh(beaconGeo(), M.beacon, beacons.length);
@@ -516,13 +643,40 @@ export function buildTile(data, tz, tx, ty, O, M) {
           q.setFromAxisAngle(up, R() * 6.28);
           return [new THREE.Matrix4().compose(v.set(x, 0, z), q, s3.set(k, k * (0.9 + R() * 0.25), k)), [R(), R(), R()]];
         });
-        inst(g.trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
+        // 가까운 칸은 잔가지까지, 먼 칸은 굵은 가지만 (reality.js updateChunks 가 바꿔 보여줘요)
+        if (g.trunkLite) {
+          inst(g.trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'treeNear' });
+          inst(g.trunkLite, M.trunk, its, ([m], o) => o.copy(m), { kind: 'treeFar' });
+        } else inst(g.trunk, M.trunk, its, ([m], o) => o.copy(m), { kind: 'tree' });
         const cm = inst(g.crown, g.evergreen ? M.leafEver : M.leaf, its, ([m], o) => o.copy(m), { colors: ([, rr], o) => leafColor(season, east, g.evergreen, rr, o), kind: 'tree' });
         // 계절을 바꾸면 이 난수로 잎 색을 다시 칠해요 (recolorCrowns)
         cm.userData.leaf = { ever: !!g.evergreen, east, rs: its.map(([, rr]) => rr) };
         crowns.push(cm);
       }
     });
+  }
+  // 가을 낙엽: 길가 나무 둘레 땅(인도·찻길)에 흩어진 잎. 계절 버튼으로 켜고 꺼요 (reality.js setSeason)
+  const litter = [];
+  if (st.trees.length) {
+    const leafG = new THREE.BufferGeometry();
+    leafG.setAttribute('position', new THREE.Float32BufferAttribute([-0.085, 0, 0, 0, 0, -0.05, 0.085, 0, 0, 0, 0, 0.05], 3));
+    leafG.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    leafG.setIndex([0, 2, 1, 0, 3, 2]);
+    const pts = [];
+    for (const [tx, tz] of st.trees) {
+      for (let i = 0; i < 70; i++) {
+        const a = R() * 6.283, d = Math.pow(R(), 0.8) * 5.0;
+        const x = tx + Math.cos(a) * d, z = tz + Math.sin(a) * d;
+        if (inBld(x, z)) continue;
+        const L = st.roadAt(x, z, 0);
+        pts.push([x, L && !L.flush ? Y_ROAD + 0.012 : 0.012, z, R()]);
+      }
+    }
+    const lc = [new THREE.Color('#d9a520'), new THREE.Color('#c97a1e'), new THREE.Color('#8a5a2b'), new THREE.Color('#b8902c'), new THREE.Color('#a8461f')];
+    for (const list of byChunk(pts, ([x, , z]) => [x, z], 240)) {
+      const im = inst(leafG, M.litter, list, ([x, y, z, r], o) => o.compose(v.set(x, y, z), q.setFromAxisAngle(up, r * 40), s3.set(0.8 + r * 0.6, 1, 0.8 + r * 0.6)), { cast: false, colors: ([, , , r], c) => c.copy(lc[Math.floor(r * 997) % lc.length]), kind: 'litter' });
+      if (im) { im.visible = O.season === 'autumn'; litter.push(im); }
+    }
   }
   if (lamps.length) {
     const lg = lampGeoms();
@@ -599,14 +753,25 @@ export function buildTile(data, tz, tx, ty, O, M) {
       });
     }
   }
-  // 길가 소품 (소화전·쓰레기통·표지판·볼라드·맨홀)
+  // 가로수 둘레 낮은 쇠 울타리 (비상계단과 같은 난간 무늬)
+  for (const [gx, gz, yaw] of st.guards) {
+    const c = Math.cos(yaw), sn = Math.sin(yaw), h = 0.62, H = 0.46;
+    const P = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([a, b]) => [gx + a * c + b * sn, gz - a * sn + b * c]);
+    for (let i = 0; i < 4; i++) {
+      const a = P[i], b = P[(i + 1) % 4];
+      const nx = b[1] - a[1], nz = a[0] - b[0];
+      B.fe.v(a[0], 0, a[1], nx, 0, nz, 0, 0.7); B.fe.v(b[0], 0, b[1], nx, 0, nz, 0.8, 0.7); B.fe.v(b[0], H, b[1], nx, 0, nz, 0.8, 0.98);
+      B.fe.v(a[0], 0, a[1], nx, 0, nz, 0, 0.7); B.fe.v(b[0], H, b[1], nx, 0, nz, 0.8, 0.98); B.fe.v(a[0], H, a[1], nx, 0, nz, 0, 0.98);
+    }
+  }
+  // 길가 소품 (소화전·쓰레기통·표지판·볼라드·맨홀·자전거 거치대·화분)
   if (st.props.length) {
     const pg = propGeoms();
     const kinds = new Map();
     for (const it of st.props) { let l = kinds.get(it[3]); if (!l) kinds.set(it[3], (l = [])); l.push(it); }
     const setP = ([x, z, yaw, , y], o) => o.compose(v.set(x, y || 0, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, 1));
     for (const [k, all] of kinds) {
-      for (const list of byChunk(all, (it) => it, 240)) inst(pg[k], k === 'man' ? M.manhole : M.prop, list, setP, { cast: k !== 'man', kind: 'prop' });
+      for (const list of byChunk(all, (it) => it, 240)) inst(pg[k], k === 'man' ? M.manhole : k.startsWith('planter') ? M.stoop : M.prop, list, setP, { cast: k !== 'man', kind: 'prop' });
     }
   }
   // 현관 계단과 난간
@@ -619,7 +784,13 @@ export function buildTile(data, tz, tx, ty, O, M) {
       for (const list of byChunk(all, (it) => it, 240)) inst(g, M.stoop, list, setS, { colors: ([, , , , c], o) => o.set(STOOP_COLORS[c]), kind: 'prop' });
     }
   }
+  // 처마 까치발 (가까운 칸만): 앞면·옆면·밑면, 밝기는 꼭짓점 색으로 (옆 0.8, 밑 0.62)
+  if (brackets.length) {
+    const g = bracketGeom();
+    const setB = ([x, z, yaw, y, dd], o) => o.compose(v.set(x, y, z), q.setFromAxisAngle(up, yaw), s3.set(1, 1, dd));
+    for (const list of byChunk(brackets, (it) => it, 160)) inst(g, M.stoop, list, setB, { cast: false, colors: (it, c) => c.copy(it[5]), kind: 'trim' });
+  }
   // 가로등 불빛 위치 (밤에 점광원 배치용): 팔 끝 방향
   const lampPts = lamps.map(([x, z, a]) => [x - Math.sin(a) * 1.45, z - Math.cos(a) * 1.45]).concat(st.utils.map(([x, z, a]) => [x - Math.sin(a) * 1.1, z - Math.cos(a) * 1.1]));
-  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs, parked, crowns };
+  return { group, lines, names, lamps: lampPts, blds, labels, chunks, signs, parked, crowns, litter };
 }

@@ -176,7 +176,7 @@ export function leaves() {
   g.clearRect(0, 0, 256, 256);
   const leaf = (x, y, a, s, l) => {
     g.save(); g.translate(x, y); g.rotate(a);
-    g.fillStyle = `hsl(${70 + R() * 30},${8 + R() * 10}%,${l}%)`;
+    g.fillStyle = `hsl(${40 + R() * 30},${2 + R() * 5}%,${l}%)`; // 거의 회색: 나무마다 계절 색을 곱해요
     g.beginPath(); g.ellipse(s * 0.5, 0, s * 0.5, s * 0.24, 0, 0, Math.PI * 2); g.fill();
     g.strokeStyle = `hsla(70,10%,${l + 14}%,0.6)`; g.lineWidth = 0.8;
     g.beginPath(); g.moveTo(0, 0); g.lineTo(s * 0.9, 0); g.stroke(); // 잎맥
@@ -263,3 +263,36 @@ export function granite() {
   return tex(c);
 }
 
+/* 비상계단 무늬 (검은 쇠): 위 띠는 난간, 가운데 띠는 철망 발판, 아래 띠는 계단. 가로로만 반복해요 */
+export function fireEscape() {
+  const [c, g] = canvas(256);
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = '#2b2b2b'; g.strokeStyle = '#2b2b2b';
+  // 난간 (v 0.7~0.98 → 위쪽 y 5~77)
+  g.fillRect(0, 6, 256, 7); g.fillRect(0, 70, 256, 6); g.fillRect(0, 40, 256, 3);
+  for (let x = 0; x < 256; x += 32) g.fillRect(x, 6, 5, 70);
+  for (let x = 16; x < 256; x += 32) g.fillRect(x, 13, 2, 57);
+  // 발판 (v 0.38~0.62 → y 97~159): 가로 살
+  for (let y = 99; y < 158; y += 7) g.fillRect(0, y, 256, 3);
+  for (let x = 0; x < 256; x += 64) g.fillRect(x, 97, 4, 62);
+  // 계단 (v 0.04~0.3 → y 179~246): 양옆 옆판 + 디딤판
+  g.fillRect(0, 180, 256, 9); g.fillRect(0, 236, 256, 9);
+  for (let x = 0; x < 256; x += 32) g.fillRect(x, 180, 9, 65);
+  const t = tex(c, true, false);
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
+/* 가로수 흙 자리 (뉴욕·유럽): 화강석 테두리 안에 흙과 나무 부스러기 */
+export function soilPit() {
+  const [c, g] = canvas(128);
+  noise(g, 128, 128, '#3b2c22', 0.35, 2600, 1.6, 77);
+  const R = rnd(78);
+  for (let i = 0; i < 160; i++) { // 나무 부스러기·마른 잎
+    g.fillStyle = `hsla(${20 + R() * 25},${30 + R() * 30}%,${18 + R() * 22}%,0.85)`;
+    g.save(); g.translate(R() * 128, R() * 128); g.rotate(R() * 6.28); g.fillRect(-3, -1, 4 + R() * 5, 2 + R() * 1.5); g.restore();
+  }
+  g.fillStyle = '#2a1f17'; g.beginPath(); g.arc(64, 64, 13, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#8d8a84'; g.lineWidth = 7; g.strokeRect(3.5, 3.5, 121, 121); // 화강석 테두리
+  return tex(c, true, false);
+}

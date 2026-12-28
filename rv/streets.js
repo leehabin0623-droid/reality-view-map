@@ -1,6 +1,6 @@
 // 거리 만들기: 한 단 낮은 차도와 연석, 인도, 점자블록, 횡단보도, 정지선, 신호등, 가로수 자리, 골목 주차
 // (사진 없이 지도 선 데이터만으로 직접 그려요)
-import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=18';
+import { normals, ribbon, dashes, disc, hash, rng } from './geom.js?v=19';
 
 export const Y_ROAD = -0.15; // 차도는 인도(지면)보다 15cm 낮게
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
@@ -101,7 +101,7 @@ export function buildStreets(lines, B, ctx) {
   const west = ctx.region === 'us' || ctx.region === 'eu'; // 주택가에 가로수·주차 줄이 많은 곳
   const RH = leftHand ? -1 : 1;
   const R = rng(ctx.seed ^ 0x5bd1e995);
-  const out = { trees: [], lamps: [], utils: [], wires: [], poles: [], arms: [], heads: [], peds: [], parked: [], props: [] };
+  const out = { trees: [], lamps: [], utils: [], wires: [], poles: [], arms: [], heads: [], peds: [], parked: [], props: [], guards: [] };
   lines.forEach((L, id) => {
     L.id = id;
     L.flush = L.cls === 'service' || L.cls === 'track' || L.cls === 'raceway' || (alley && L.cls === 'minor');
@@ -525,6 +525,18 @@ export function buildStreets(lines, B, ctx) {
           const q = at(L, s);
           if (sd > 0 ? q.mR : q.mL) continue;
           const e = sd > 0 ? q.eR : q.eL;
+          if (R() < 0.16 && L.sw >= 2.4) {
+            // 자전거 거치대 2~4개 (ㄷ자를 뒤집은 쇠 파이프, 연석과 나란히 0.9m 간격)
+            const n = 2 + ((R() * 3) | 0);
+            for (let k = 0; k < n; k++) {
+              const qq = at(L, Math.min(L.len - 1, s + k * 0.9));
+              const ee = sd > 0 ? qq.eR : qq.eL;
+              const p = off(qq, sd * (ee + 0.75));
+              if (onRoad(p[0], p[1], 0.3) || inBld(p[0], p[1])) continue;
+              out.props.push([p[0], p[1], Math.atan2(-sd * qq.n[0], -sd * qq.n[1]), 'rack']);
+            }
+            continue;
+          }
           const hyd = us && R() < 0.18;
           const p = off(q, sd * (e + (hyd ? 0.55 : 0.4)));
           if (onRoad(p[0], p[1], 0.2) || inBld(p[0], p[1])) continue;
@@ -545,7 +557,12 @@ export function buildStreets(lines, B, ctx) {
   // 너무 많으면 골고루 덜어내기 (화면이 느려지지 않게)
   const thin = (list, max) => { while (list.length > max) list.splice((R() * list.length) | 0, 1); };
   thin(out.parked, west ? 2000 : 280); thin(out.trees, west ? 1600 : 900); thin(out.props, 2500);
-  for (const t of out.trees) { const q = t[3], c = t[4]; rectUV(B.pit, q, c - 0.65, c + 0.65, -0.65, 0.65, 0); t.length = 3; } // 가로수 보호 덮개
+  for (const t of out.trees) {
+    const q = t[3], c = t[4];
+    rectUV(B.pit, q, c - 0.65, c + 0.65, -0.65, 0.65, 0); // 가로수 흙 자리 (덮개)
+    if ((us && R() < 0.55) || (eu && R() < 0.2)) out.guards.push([t[0], t[1], Math.atan2(q.t[0], q.t[1])]); // 낮은 쇠 울타리
+    t.length = 3;
+  }
   out.onRoad = onRoad;
   /** 그 점에 있는 찻길 (없으면 null) */
   out.roadAt = (x, z, pad) => { let hit = null; visit(x, z, x, z, (e) => { if (inside(e, x, z, pad)) { hit = e.L; return true; } return false; }); return hit; };

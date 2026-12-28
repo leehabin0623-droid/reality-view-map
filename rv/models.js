@@ -1,7 +1,7 @@
 // 사람, 가로수, 가로등 모델 (차 모양은 cars.js)
 import * as THREE from 'three';
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { carGeoms } from './cars.js?v=18';
+import { carGeoms } from './cars.js?v=19';
 
 const shared = {};
 const mats = {};
@@ -81,9 +81,10 @@ function rnd(seed) { let x = seed >>> 0 || 1; return () => ((x = (x * 1664525 + 
 /* 가지 치는 나무: 줄기에서 가지가 2~3개씩 갈라지며 3단계까지 뻗고,
    끝 가지마다 잎(겨울엔 잔가지) 카드를 달아요. o: 모양 값 */
 function branchTree(R, o) {
-  const wood = [], tips = [];
+  const wood = [], lite = [], tips = [];
   const up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
-  const seg = (a, b, r0, r1, sides) => {
+  // lite: 멀리 있는 나무용 (굵은 가지 3단까지만). 잎은 같아요
+  const seg = (a, b, r0, r1, sides, lvl) => {
     const d = new THREE.Vector3().subVectors(b, a), len = d.length();
     if (len < 0.01) return;
     const g = new THREE.CylinderGeometry(r1, r0, len, sides, 1, true);
@@ -92,6 +93,7 @@ function branchTree(R, o) {
     g.applyQuaternion(q.setFromUnitVectors(up, d.normalize()));
     g.translate(a.x, a.y, a.z);
     wood.push(g);
+    if (lvl <= 2) lite.push(g);
   };
   const jit = (k) => new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(k);
   const grow = (p, dir, len, rad, lvl) => {
@@ -100,10 +102,10 @@ function branchTree(R, o) {
     if (lvl < 2) { // 굵은 가지는 두 마디로 살짝 굽게
       const mid = p.clone().addScaledVector(dir, len * 0.5).add(jit(len * 0.12));
       end = mid.clone().addScaledVector(dir, len * 0.5).add(jit(len * 0.12));
-      seg(p, mid, rad, rad * 0.84, sides); seg(mid, end, rad * 0.84, rad * 0.7, sides);
+      seg(p, mid, rad, rad * 0.84, sides, lvl); seg(mid, end, rad * 0.84, rad * 0.7, sides, lvl);
     } else {
       end = p.clone().addScaledVector(dir, len).add(jit(len * 0.15));
-      seg(p, end, rad, rad * 0.6, sides);
+      seg(p, end, rad, rad * 0.6, sides, lvl);
     }
     if (lvl >= o.levels) { tips.push([end, dir, len]); return; }
     const n = lvl === 0 ? o.fork0 : R() < o.fork3 ? 3 : 2;
@@ -155,9 +157,9 @@ function branchTree(R, o) {
   crown.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   crown.setIndex(idx);
   crown.computeBoundingSphere();
-  const trunk = mergeGeometries(wood);
-  trunk.computeBoundingSphere();
-  return { trunk, crown };
+  const trunk = mergeGeometries(wood), trunkLite = mergeGeometries(lite);
+  trunk.computeBoundingSphere(); trunkLite.computeBoundingSphere();
+  return { trunk, trunkLite, crown };
 }
 
 /* 늘푸른 바늘잎나무 (소나무·전나무 느낌): 줄기 + 층층이 퍼진 잎 카드 */
@@ -323,7 +325,26 @@ export function propGeoms() {
     vcol(new THREE.RingGeometry(0.29, 0.34, 14), '#55575a')
   ]);
   man.rotateX(-Math.PI / 2);
-  shared.props = { hyd: hydrant('#b3221b'), hydY: hydrant('#d6a21f'), bin: bin('#2f4d36'), binG: bin('#5a5f64'), sign, boll: bollard, man };
+  // 자전거 거치대: 뒤집은 ㄷ자 쇠 파이프 (앞 +z 가 찻길 쪽, 파이프 면은 연석과 직각)
+  const rk = [];
+  const RW = 0.38, RH = 0.86;
+  const arc = [];
+  for (let i = 0; i <= 6; i++) { const a = Math.PI * (i / 6); arc.push([0, RH - 0.18 + Math.sin(a) * 0.18, -Math.cos(a) * RW]); }
+  rk.push(rod([0, 0, -RW], arc[0], 0.03), rod(arc[6], [0, 0, RW], 0.03));
+  for (let i = 0; i < 6; i++) rk.push(rod(arc[i], arc[i + 1], 0.03));
+  const rack = mergeGeometries(rk.map((g) => { g.deleteAttribute('uv'); return vcol(g, '#2a2c2e'); }));
+  // 화분: 사각 화분(짙은 회색·테라코타) + 둥근 잎 덤불
+  const planter = (pot, leaf) => {
+    const box = at(vcol(new THREE.BoxGeometry(0.62, 0.5, 0.5), pot), 0, 0.25, 0);
+    const rim = at(vcol(new THREE.BoxGeometry(0.66, 0.05, 0.54), pot), 0, 0.5, 0);
+    const bush = new THREE.IcosahedronGeometry(0.36, 1);
+    bush.scale(1.0, 0.8, 0.85);
+    const pos = bush.attributes.position;
+    for (let i = 0; i < pos.count; i++) { const k = 0.85 + 0.3 * Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1); pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k); }
+    bush.computeVertexNormals();
+    return mergeGeometries([box.toNonIndexed(), rim.toNonIndexed(), at(vcol(bush, leaf), 0, 0.72, 0)]);
+  };
+  shared.props = { hyd: hydrant('#b3221b'), hydY: hydrant('#d6a21f'), bin: bin('#2f4d36'), binG: bin('#5a5f64'), sign, boll: bollard, man, rack, planter: planter('#3a3a3c', '#3d6b2e'), planterR: planter('#9a5236', '#4f7a34') };
   return shared.props;
 }
 
