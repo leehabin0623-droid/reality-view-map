@@ -1,13 +1,13 @@
 // 지도 타일 하나를 3D 장면 조각으로 바꾸기
 import * as THREE from '../vendor/three/three.module.js'; // 워커에서도 읽히게 (워커는 importmap 을 못 써요)
-import { polygons, clipLine, clipRing } from './mvt.js?v=24';
-import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=24';
-import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=24';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=24';
-import { carTypeOf } from './cars.js?v=24';
-import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify, tagGeoms } from './geom.js?v=24';
-import { buildStreets, Y_ROAD } from './streets.js?v=24';
-import { placeSigns } from './signs.js?v=24';
+import { polygons, clipLine, clipRing } from './mvt.js?v=25';
+import { FACADE_W, FACADE_H, FACADE_N } from './textures.js?v=25';
+import { FBuf, ST, pickStyle, wallColor, floorHeight } from './facade.js?v=25';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=25';
+import { carTypeOf } from './cars.js?v=25';
+import { Buf, ribbon, disc, hash, rng, pointInRing, areaOf, densify, tagGeoms } from './geom.js?v=25';
+import { buildStreets, Y_ROAD } from './streets.js?v=25';
+import { placeSigns } from './signs.js?v=25';
 
 const E = 4096;
 // 도로 폭(전체 m): [양방향, 일방]

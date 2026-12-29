@@ -6,6 +6,63 @@
 <title>리얼리티뷰 지도</title>
 <link rel="icon" href="data:,">
 <meta name="description" content="전 세계 도로와 인도를 골라 테슬라 리얼리티뷰처럼 실제 같은 3D로 보는 지도">
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<script>
+/* 지도 스타일·타일 목록·글꼴은 지도 프로그램(1MB)을 다 받고 읽을 때까지 기다리지 않고 지금 바로 받기 시작해요 */
+(function () {
+  var dark = false; try { dark = localStorage.getItem('rv-theme') === 'dark'; } catch (e) {}
+  var O = 'https://tiles.openfreemap.org/', fonts = dark ? ['Regular', 'Bold'] : ['Regular', 'Bold', 'Italic'];
+  var list = [O + 'styles/' + (dark ? 'dark' : 'liberty')];
+  for (var i = 0; i < fonts.length; i++) list.push(O + 'fonts/Noto%20Sans%20' + fonts[i] + '/0-255.pbf');
+  for (var j = 0; j < list.length; j++) {
+    var l = document.createElement('link');
+    l.rel = 'preload'; l.as = 'fetch'; l.crossOrigin = 'anonymous'; l.href = list[j];
+    document.head.appendChild(l);
+  }
+  // 처음 보일 지도 타일도 받아 둬요. 지도 프로그램이 같은 주소를 찾으면 브라우저가 받아 둔 것을 바로 줘요
+  if (!window.fetch) return;
+  fetch(O + 'planet').then(function (r) { return r.json(); }).then(function (tj) {
+    var tpl = tj && tj.tiles && tj.tiles[0];
+    if (!tpl) return;
+    var m = /map=([\d.]+)\/(-?[\d.]+)\/(-?[\d.]+)/.exec(location.hash);
+    var z = m ? +m[1] : 12, lat = m ? +m[2] : 37.5665, lng = m ? +m[3] : 126.9784; // app.js 의 처음 위치와 같아요
+    var tz = Math.max(0, Math.min(tj.maxzoom || 14, Math.floor(z))), n = Math.pow(2, tz);
+    var px = 512 * Math.pow(2, z - tz), r = lat * Math.PI / 180;
+    var cx = (lng + 180) / 360 * n, cy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+    var hw = window.innerWidth / 2 / px, hh = window.innerHeight / 2 / px;
+    for (var x = Math.floor(cx - hw); x <= Math.floor(cx + hw); x++) {
+      for (var y = Math.max(0, Math.floor(cy - hh)); y <= Math.min(n - 1, Math.floor(cy + hh)); y++) {
+        // 끝까지 받아야 브라우저 캐시에 들어가요 (내용은 지도 프로그램이 다시 꺼내 써요)
+        fetch(tpl.replace('{z}', tz).replace('{x}', ((x % n) + n) % n).replace('{y}', y), { credentials: 'same-origin' })
+          .then(function (res) { return res.arrayBuffer(); }).catch(function () {});
+      }
+    }
+  }).catch(function () {});
+})();
+</script>
+<script>
+/* 한글 글자 모양(글자마다 브라우저가 직접 그려서 느려요)은 한 번 그린 것을 저장해 두고 다음부터 꺼내 써요. 지금 읽기 시작해요 (app.js 가 씀) */
+window.rvGlyphs = (function () {
+  var G = { map: new Map(), db: null, ready: null };
+  G.ready = new Promise(function (done) {
+    try {
+      var rq = indexedDB.open('rv-glyphs', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('g'); };
+      rq.onsuccess = function () {
+        G.db = rq.result;
+        try {
+          var tx = G.db.transaction('g', 'readonly'), st = tx.objectStore('g'), ks = st.getAllKeys(), vs = st.getAll();
+          tx.oncomplete = function () { for (var i = 0; i < ks.result.length; i++) G.map.set(ks.result[i], vs.result[i]); done(); };
+          tx.onerror = tx.onabort = function () { done(); };
+        } catch (e) { done(); }
+      };
+      rq.onerror = rq.onblocked = function () { done(); };
+    } catch (e) { done(); }
+  });
+  return G;
+})();
+</script>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -49,11 +106,10 @@
 
 <script src="config.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=25"></script>
 <script src="labels.js"></script>
 <script src="transit.js"></script>
 <script src="netmap.js"></script>
-<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
-<script type="module" src="reality.js?v=24"></script>
+<!-- 리얼리티뷰(reality.js, three.js)는 app.js 가 지도가 뜬 뒤에 받아요 -->
 </body>
 </html>

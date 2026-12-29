@@ -26,6 +26,46 @@
   });
   window.rvMap = map;
 
+  /* ---------- 한글 글자 모양 저장 ----------
+     지도 프로그램은 한글 글자를 글자마다 직접 그려요(SDF). 첫 화면에만 500자 넘게 그려서 꽤 걸려요.
+     한 번 그린 글자는 index.html 머리에서 연 저장소(rvGlyphs)에 넣어 두고, 다음부터는 그리지 않고 꺼내 써요 */
+  const GLYPH_MAX = 3000;
+  function patchGlyphs() {
+    const G = window.rvGlyphs, gm = map.style && map.style.glyphManager;
+    if (!G || !gm || gm.rvPatched || typeof gm._drawGlyph !== 'function' || typeof gm.getGlyphs !== 'function') return;
+    gm.rvPatched = true;
+    const draw = gm._drawGlyph, getGlyphs = gm.getGlyphs, fresh = new Map();
+    let Img = null, timer = 0;
+    // 저장해 둔 글자를 다 읽을 때까지만 잠깐 기다려요 (길어야 0.4초)
+    gm.getGlyphs = function (req) {
+      return Promise.race([G.ready, new Promise((r) => setTimeout(r, 400))]).then(() => getGlyphs.call(this, req));
+    };
+    gm._drawGlyph = function (entry, stack, id) {
+      const k = stack + '|' + id, c = G.map.get(k);
+      if (c && Img && c.d && c.d.length === c.w * c.h) return { id, bitmap: new Img({ width: c.w, height: c.h }, c.d), metrics: c.m };
+      const g = draw.call(this, entry, stack, id);
+      if (g && g.bitmap && g.bitmap.data) {
+        Img = Img || g.bitmap.constructor;
+        if (!c) {
+          const v = { w: g.bitmap.width, h: g.bitmap.height, d: g.bitmap.data.slice(), m: g.metrics };
+          G.map.set(k, v); fresh.set(k, v);
+          clearTimeout(timer); timer = setTimeout(saveGlyphs, 1500);
+        }
+      }
+      return g;
+    };
+    function saveGlyphs() {
+      if (!G.db || !fresh.size) return;
+      try {
+        const tx = G.db.transaction('g', 'readwrite'), st = tx.objectStore('g');
+        if (G.map.size > GLYPH_MAX) { st.clear(); G.map = new Map(fresh); } // 너무 많아지면 비우고 새로 모아요
+        for (const [k, v] of fresh) st.put(v, k);
+        fresh.clear();
+      } catch (e) { /* 저장 못 해도 지도는 그대로 */ }
+    }
+  }
+  try { patchGlyphs(); map.on('styledata', patchGlyphs); } catch (e) { /* 지도 프로그램이 바뀌었으면 그냥 그려요 */ }
+
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
   const geo = new maplibregl.GeolocateControl({
     positionOptions: { enableHighAccuracy: true },
@@ -35,6 +75,37 @@
   geo.on('geolocate', (p) => { window.rvMyPos = [p.coords.longitude, p.coords.latitude]; });
   map.addControl(geo, 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+
+  /* ---------- 리얼리티뷰 코드는 지도가 뜬 뒤에 받아요 ----------
+     three.js 와 거리 만들기 코드(약 2.5MB)를 첫 화면 때 같이 받으면 그만큼 지도가 늦게 떠요.
+     지도가 다 뜨고 쉬는 틈에 받고, 그 전에 도로를 누르면 그때 바로 받아요 */
+  const RV_URL = './reality.js?v=25';
+  let rvP = null;
+  function loadRV() {
+    // 가장 큰 three.core.js 는 reality.js 를 읽기 전부터 같이 받아요
+    if (!rvP) rvP = Promise.all([import(RV_URL), import('./vendor/three/three.core.js')]).catch((err) => { rvP = null; throw err; });
+    return rvP;
+  }
+  window.rvLoad = loadRV;
+  function rvStub(sel) {
+    const btn = $('rv');
+    btn.disabled = true; btn.textContent = '불러오는 중…';
+    loadRV().then(() => {
+      btn.disabled = false; btn.textContent = '리얼리티뷰로 보기';
+      if (window.openRealityView !== rvStub) window.openRealityView(sel);
+    }, () => {
+      btn.disabled = false; btn.textContent = '리얼리티뷰로 보기';
+      $('note').textContent = '리얼리티뷰를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+    });
+  }
+  if (typeof window.openRealityView !== 'function') window.openRealityView = rvStub;
+  if (new URLSearchParams(location.search).has('rv')) loadRV().catch(() => {}); // 다른 화면에서 바로 여는 주소
+  else {
+    map.once('idle', () => {
+      const go = () => loadRV().catch(() => { /* 도로를 누를 때 다시 */ });
+      if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 1000);
+    });
+  }
 
   /* ---------- 스타일 손보기: 한글 지명, 3D 건물, 선택 강조 ---------- */
 
@@ -258,6 +329,8 @@
       : '';
     if (window.rvCloseTransit) window.rvCloseTransit();
     $('sheet').hidden = false;
+    // 이 자리 거리를 일꾼이 지금부터 만들어 둬요 ('리얼리티뷰로 보기'를 누르면 바로 보이게)
+    loadRV().then(() => { if (selection === s && window.rvReality && window.rvReality.prepare) window.rvReality.prepare(s); }, () => { /* 버튼을 누를 때 다시 */ });
   }
 
   map.on('click', pick);

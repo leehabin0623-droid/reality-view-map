@@ -3,9 +3,9 @@
 // 화면 쪽에서 진짜 재질과 같이 쓰는 모양을 붙여 다시 세워요(unpackTile).
 // 재질은 워커에서 이름(문자열)으로만 다뤄요 (matKeys). 같이 쓰는 모양은 이름표(userData.gk)만 보내요.
 import * as THREE from '../vendor/three/three.module.js';
-import { GEO } from './geom.js?v=24';
-import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=24';
-import { beaconGeo, bracketGeom } from './tile.js?v=24';
+import { GEO } from './geom.js?v=25';
+import { treeGeoms, lampGeoms, utilGeoms, signalGeoms, pedGeoms, parkedCarGeoms, propGeoms, stoopGeoms } from './models.js?v=25';
+import { beaconGeo, bracketGeom } from './tile.js?v=25';
 
 /** 재질 묶음 M 을 같은 모양의 "이름 나무"로 바꿔요: M.sigLamp.r[0] → 'sigLamp.r.0' */
 export function matKeys(M, path = '') {

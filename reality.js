@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=24';
-import { decodeTile } from './rv/mvt.js?v=24';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=24';
-import { Y_ROAD } from './rv/streets.js?v=24';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=24';
-import * as TX from './rv/textures.js?v=24';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=24';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=24';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=24';
-import { SignBoard } from './rv/signs.js?v=24';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=24';
-import { makeEnv } from './rv/env.js?v=24';
+import { Post } from './rv/post.js?v=25';
+import { decodeTile } from './rv/mvt.js?v=25';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=25';
+import { Y_ROAD } from './rv/streets.js?v=25';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=25';
+import * as TX from './rv/textures.js?v=25';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=25';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=25';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=25';
+import { SignBoard } from './rv/signs.js?v=25';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=25';
+import { makeEnv } from './rv/env.js?v=25';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -78,15 +78,15 @@ S.realOn = REAL_TEST;
 /* ---------- 좌표 ---------- */
 function mercY(lat) { const r = (lat * Math.PI) / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2; }
 function makeOrigin([lng, lat]) { const k = Math.cos((lat * Math.PI) / 180); return { X0: (lng + 180) / 360, Y0: mercY(lat), Ck: C * k }; }
-function toLocal([lng, lat]) { const O = S.O; return [((lng + 180) / 360 - O.X0) * O.Ck, (mercY(lat) - O.Y0) * O.Ck]; }
+function toLocal([lng, lat], O = S.O) { return [((lng + 180) / 360 - O.X0) * O.Ck, (mercY(lat) - O.Y0) * O.Ck]; }
 function toLngLat([x, z]) {
   const O = S.O;
   const X = O.X0 + x / O.Ck, Y = O.Y0 + z / O.Ck;
   return [X * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180) / Math.PI];
 }
-function tileOf([x, z]) { const n = 2 ** Z; return [Math.floor((S.O.X0 + x / S.O.Ck) * n), Math.floor((S.O.Y0 + z / S.O.Ck) * n)]; }
-function tileCenter(tx, ty) { const n = 2 ** Z; return [((tx + 0.5) / n - S.O.X0) * S.O.Ck, ((ty + 0.5) / n - S.O.Y0) * S.O.Ck]; }
-function tileSize() { return S.O.Ck / 2 ** Z; }
+function tileOf([x, z], O = S.O) { const n = 2 ** Z; return [Math.floor((O.X0 + x / O.Ck) * n), Math.floor((O.Y0 + z / O.Ck) * n)]; }
+function tileCenter(tx, ty, O = S.O) { const n = 2 ** Z; return [((tx + 0.5) / n - O.X0) * O.Ck, ((ty + 0.5) / n - O.Y0) * O.Ck]; }
+function tileSize(O = S.O) { return O.Ck / 2 ** Z; }
 
 /* ---------- 화면 만들기 ---------- */
 function buildUI() {
@@ -648,7 +648,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=24', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=25', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;
@@ -669,8 +669,22 @@ function startPool() {
 }
 // 일꾼에게 재질 이름표(재질 나무의 모양)를 알려 줘요. 이름표는 코드 판(?v=)마다 같아서 저장해 두고,
 // 다음에 열 때는 화면 준비(약 1초)를 기다리지 않고 바로 알려 줘요 → 일꾼이 그만큼 일찍 만들기 시작해요
-const MK_STORE = 'rv-matkeys:' + import.meta.url;
-function savedMatKeys() { try { const v = localStorage.getItem(MK_STORE); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+// (새 판이 나와도 이름표는 거의 그대로라 지난 것을 먼저 써요. 다르면 poolCheckKeys 가 일꾼을 새로 띄우고 미리 만든 것도 버려요)
+const MK_STORE = 'rv-matkeys';
+function savedMatKeys() {
+  try {
+    const v = JSON.parse(localStorage.getItem(MK_STORE) || 'null');
+    if (v && v.k) return v.k;
+    // 예전 방식(판마다 따로)으로 저장한 것 중 가장 새 판
+    let best = null;
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith('rv-matkeys:')) continue;
+      const m = /[?&]v=(\d+)/.exec(k), n = m ? +m[1] : 0;
+      if (!best || n > best.n) best = { n, k };
+    }
+    return best ? JSON.parse(localStorage.getItem(best.k)) : null;
+  } catch (e) { return null; }
+}
 function poolInit(keys) {
   if (!POOL.ok || POOL.keys || !(keys || R)) return;
   POOL.keys = keys || matKeys(R.M);
@@ -679,38 +693,75 @@ function poolInit(keys) {
 // 화면 준비가 끝난 뒤: 진짜 이름표와 맞춰 보고 저장해요 (다르면 일꾼을 새로 띄워요)
 function poolCheckKeys() {
   const real = matKeys(R.M), js = JSON.stringify(real);
-  try { localStorage.setItem(MK_STORE, js); } catch (e) { /* 무시 */ }
+  try {
+    localStorage.setItem(MK_STORE, JSON.stringify({ u: import.meta.url, k: real }));
+    for (const k of Object.keys(localStorage)) if (k.startsWith('rv-matkeys:')) localStorage.removeItem(k); // 예전 방식으로 저장한 것
+  } catch (e) { /* 무시 */ }
   if (!POOL.ok) return;
   if (!POOL.keys) { poolInit(real); return; }
   if (JSON.stringify(POOL.keys) === js) return;
+  clearPre(); // 다른 이름표로 만든 조각은 못 써요
   for (const w of POOL.ws) w.terminate();
   for (const [, job] of POOL.cb) job.reject(new Error('keys'));
   POOL.cb.clear(); POOL.ws = []; POOL.load = []; POOL.keys = null;
   startPool(); poolInit(real);
 }
 // buf 가 없으면 일꾼이 직접 받아요 (src: 타일 주소, 또는 타일 목록 주소)
-function buildInWorker(buf, t, src) {
-  return new Promise((resolve, reject) => {
+function buildInWorker(buf, t, src, O = S.O) {
+  const job = {};
+  const p = new Promise((resolve, reject) => {
     if (!POOL.ok || !POOL.ws.length) { reject(new Error('worker')); return; }
     let i = 0;
     for (let k = 1; k < POOL.ws.length; k++) if (POOL.load[k] < POOL.load[i]) i = k;
     const id = ++POOL.seq;
     POOL.cb.set(id, { resolve, reject, w: i });
     POOL.load[i]++;
+    job.id = id; job.w = POOL.ws[i];
     // buf 는 복사해서 보내요 (일꾼이 실패하면 여기서 다시 쓰려고)
-    POOL.ws[i].postMessage({ type: 'build', id, buf, ...src, want: [...WANT], z: Z, tx: t.tx, ty: t.ty, O: S.O });
+    POOL.ws[i].postMessage({ type: 'build', id, buf, ...src, want: [...WANT], z: Z, tx: t.tx, ty: t.ty, O });
   });
+  p.job = job;
+  return p;
 }
 // 처음 보이는 조각은 여는 즉시 일꾼에게 맡겨요 (받기·풀기·만들기를 일꾼이 해서, 화면 준비와 겹쳐 진행돼요)
 const PRE = new Map();
-function prebuild(t) {
+let PRE_CTX = '', PRE_TIMER = 0;
+function clearPre() {
+  // 아직 만드는 중인 것은 일꾼에게 그만두라고 알려요 (다음 일이 밀리지 않게)
+  for (const [, e] of PRE) if (!e.done && e.p.job && e.p.job.w) e.p.job.w.postMessage({ type: 'cancel', ids: [e.p.job.id] });
+  PRE.clear(); PRE_CTX = '';
+}
+function prebuild(t, O = S.O, ctx = PRE_CTX) {
   if (!POOL.ok || !POOL.ws.length || PRE.has(t.key)) return;
-  let tj = 'https://tiles.openfreemap.org/planet';
-  try { const src = window.rvMap && window.rvMap.getStyle().sources.openmaptiles; if (src && src.url) tj = src.url; } catch (e) { /* 기본 주소 */ }
-  const url = S.tileUrl ? S.tileUrl.replace('{z}', Z).replace('{x}', t.tx).replace('{y}', t.ty) : null;
-  const p = buildInWorker(null, t, { url, tj, fb: TILE_FALLBACK });
-  p.catch(() => { /* loadTile 에서 다시 */ });
-  PRE.set(t.key, { sid: session.id, p });
+  let tj = 'https://tiles.openfreemap.org/planet', tpl = S.tileUrl;
+  try {
+    const src = window.rvMap && window.rvMap.getStyle().sources.openmaptiles;
+    if (src && src.url) tj = src.url;
+    const live = !tpl && window.rvMap && window.rvMap.getSource('openmaptiles'); // 지도가 이미 받아 둔 타일 주소
+    if (live && live.tiles && live.tiles[0]) tpl = live.tiles[0];
+  } catch (e) { /* 기본 주소 */ }
+  const url = tpl ? tpl.replace('{z}', Z).replace('{x}', t.tx).replace('{y}', t.ty) : null;
+  const p = buildInWorker(null, t, { url, tj, fb: TILE_FALLBACK }, O);
+  const e = { ctx, p, done: false };
+  p.then(() => { e.done = true; }, () => { e.done = true; });
+  PRE.set(t.key, e);
+}
+// 미리 만든 조각이 맞는지: 같은 자리(눌렀던 점)와 같은 계절
+function ctxOf(sel, O) { return `${sel.lngLat[0].toFixed(7)},${sel.lngLat[1].toFixed(7)}|${O.season}`; }
+
+/* 도로를 눌러 아래 카드가 뜨면(app.js) 그 자리의 첫 조각을 일꾼이 미리 만들기 시작해요.
+   '리얼리티뷰로 보기'를 누를 때쯤이면 다 되어 있어서, 여는 동안 거리 만들기를 기다리지 않아요 */
+function prepare(sel) {
+  if (S.open || !sel || !sel.lngLat) return;
+  startPool();
+  if (!POOL.ok || !POOL.ws.length) return;
+  poolInit(savedMatKeys()); // 이름표가 없으면 일꾼이 받기·풀기만 해 두고 기다려요
+  const O = originFor(sel), ctx = ctxOf(sel, O);
+  if (PRE_CTX !== ctx) { clearPre(); PRE_CTX = ctx; }
+  for (const t of neededTiles([0, 0], 500, O)) prebuild(t, O, ctx);
+  // 2분 안에 열지 않으면 버려요 (메모리)
+  clearTimeout(PRE_TIMER);
+  PRE_TIMER = setTimeout(() => { if (!S.open && PRE_CTX === ctx) clearPre(); }, 120000);
 }
 
 /* ---------- 셰이더 미리 만들기 ----------
@@ -883,13 +934,13 @@ async function fetchTile(tx, ty) {
   return buf;
 }
 
-function neededTiles(p, radius) {
-  const ts = tileSize();
-  const [cx, cy] = tileOf(p);
+function neededTiles(p, radius, O = S.O) {
+  const ts = tileSize(O);
+  const [cx, cy] = tileOf(p, O);
   const out = [];
   for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
     const tx = cx + dx, ty = cy + dy;
-    const [mx, mz] = tileCenter(tx, ty);
+    const [mx, mz] = tileCenter(tx, ty, O);
     // 타일 사각형까지의 거리
     const ddx = Math.max(0, Math.abs(p[0] - mx) - ts / 2), ddz = Math.max(0, Math.abs(p[1] - mz) - ts / 2);
     const d = Math.hypot(ddx, ddz);
@@ -910,7 +961,7 @@ function loadTile(t) {
       let res = null;
       const pre = PRE.get(t.key);
       if (pre) PRE.delete(t.key);
-      if (pre && pre.sid === sid) {
+      if (pre && pre.ctx === S.ctx) {
         try {
           const msg = await pre.p;
           perf('worker', pt, { key: t.key, w: msg.ms, pre: 1 });
@@ -920,7 +971,7 @@ function loadTile(t) {
           perf('unpack', pt, { key: t.key });
         } catch (err) {
           if (gone()) return;
-          if (err && err.message !== 'keys') console.warn('미리 맡긴 조각 실패, 다시 만들어요', (err && err.message) || err);
+          if (err && err.message !== 'keys' && err.message !== 'cancelled') console.warn('미리 맡긴 조각 실패, 다시 만들어요', (err && err.message) || err);
         }
       }
       let buf = null;
@@ -1147,6 +1198,18 @@ S.seasonPick = (() => {
   return 'auto';
 })();
 function seasonNow() { return S.seasonPick === 'auto' ? seasonAt(S.sel.lngLat[1]) : S.seasonPick; }
+// 연 자리의 기준점과 거리 만들기 설정 (일꾼에게 그대로 보내요). open 과 prepare 가 같은 값을 만들어야 미리 만든 조각을 써요
+function originFor(sel) {
+  const ll = sel.lngLat, kr = inKorea(ll), jp = inJapan(ll);
+  const O = makeOrigin(ll);
+  O.alley = kr || jp;
+  O.region = regionOf(ll, kr, jp);
+  O.leftHand = isLeftHand(ll);
+  O.season = S.seasonPick === 'auto' ? seasonAt(ll[1]) : S.seasonPick; // 일꾼이 잎 색을 계절대로 칠하도록
+  // 랜드마크 자리(지도 건물을 빼는 곳)도 맡기기 전에 정해요. 모형은 화면 준비 뒤에 만들어요 (buildLandmarks 와 같은 거리 기준)
+  O.landmarks = LANDMARKS.map((L) => { const [x, z] = toLocal(L.ll, O); return { x, z, r: L.r }; }).filter((l) => Math.hypot(l.x, l.z) <= 5000);
+  return O;
+}
 // 계절: 겨울엔 잎 대신 잔가지 그림. 이미 만든 나무도 잎 색을 다시 칠해요
 function setSeason(k) {
   const M = R.M;
@@ -1173,18 +1236,14 @@ async function open(sel) {
   session.id++;
   const sid = session.id;
   S.open = true; S.sel = sel; S.mode = sel.walk ? 'walk' : 'car';
-  S.O = makeOrigin(sel.lngLat);
-  S.O.alley = inKorea(sel.lngLat) || inJapan(sel.lngLat);
-  S.O.region = regionOf(sel.lngLat, inKorea(sel.lngLat), inJapan(sel.lngLat));
-  S.O.leftHand = isLeftHand(sel.lngLat);
-  S.O.season = seasonNow(); // 일꾼이 잎 색을 계절대로 칠하도록 조각을 맡기기 전에 정해요
-  // 랜드마크 자리(지도 건물을 빼는 곳)도 맡기기 전에 정해요. 모형은 화면 준비 뒤에 만들어요 (buildLandmarks 와 같은 거리 기준)
-  S.O.landmarks = LANDMARKS.map((L) => { const [x, z] = toLocal(L.ll); return { x, z, r: L.r }; }).filter((l) => Math.hypot(l.x, l.z) <= 5000);
+  S.O = originFor(sel);
   S.leftHand = S.O.leftHand;
-  // 1) 지도 조각부터 받기 시작해요 (아래 준비와 동시에 내려받도록)
+  S.ctx = ctxOf(sel, S.O);
+  clearTimeout(PRE_TIMER);
+  // 1) 지도 조각부터 받기 시작해요 (아래 준비와 동시에 내려받도록). 카드가 뜰 때 미리 맡긴 것은 그대로 써요
   const first = neededTiles([0, 0], 500);
   startPool();
-  PRE.clear(); // 전에 열었던 곳의 조각은 기준점이 달라서 못 써요
+  if (PRE_CTX !== S.ctx) { clearPre(); PRE_CTX = S.ctx; } // 다른 곳에서 만든 조각은 기준점이 달라서 못 써요
   if (POOL.ok && POOL.ws.length) {
     poolInit(savedMatKeys()); // 저장된 이름표가 있으면 지금 바로 (없으면 화면 준비 뒤에)
     for (const t of first) prebuild(t);
@@ -1626,10 +1685,16 @@ function render() {
 
 window.openRealityView = open;
 window.closeRealityView = close;
-window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo, QUALITY, setQuality, variants: () => [...variantSet()].sort() };
+window.rvReality = { S, THREE, get R() { return R; }, step, render, toLocal, toLngLat, flyTo, QUALITY, setQuality, prepare, variants: () => [...variantSet()].sort() };
 // 시트가 이미 열려 있으면 버튼을 켜 준다
 const rvBtn = document.getElementById('rv');
 if (rvBtn) { rvBtn.disabled = false; const note = document.getElementById('note'); if (note) note.textContent = ''; }
+
+// 지도를 보는 동안 일꾼을 미리 띄워 둬요 (도로를 누르면 바로 거리를 만들기 시작하게)
+if (!new URLSearchParams(location.search).get('rv')) {
+  const boot = () => { if (!S.open) { startPool(); poolInit(savedMatKeys()); } };
+  if ('requestIdleCallback' in window) requestIdleCallback(boot, { timeout: 5000 }); else setTimeout(boot, 2000);
+}
 
 // 다른 화면(길 안내 등)에서 바로 열기: index.html?rv=경도,위도&walk=1&cls=minor&name=…
 {
