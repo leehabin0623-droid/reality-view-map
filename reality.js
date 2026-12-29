@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=25';
-import { decodeTile } from './rv/mvt.js?v=25';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=25';
-import { Y_ROAD } from './rv/streets.js?v=25';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=25';
-import * as TX from './rv/textures.js?v=25';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=25';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=25';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=25';
-import { SignBoard } from './rv/signs.js?v=25';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=25';
-import { makeEnv } from './rv/env.js?v=25';
+import { Post } from './rv/post.js?v=26';
+import { decodeTile } from './rv/mvt.js?v=26';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=26';
+import { Y_ROAD } from './rv/streets.js?v=26';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=26';
+import * as TX from './rv/textures.js?v=26';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=26';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=26';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=26';
+import { SignBoard } from './rv/signs.js?v=26';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=26';
+import { makeEnv } from './rv/env.js?v=26';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -648,7 +648,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=25', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=26', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;
@@ -742,8 +742,8 @@ function prebuild(t, O = S.O, ctx = PRE_CTX) {
   } catch (e) { /* 기본 주소 */ }
   const url = tpl ? tpl.replace('{z}', Z).replace('{x}', t.tx).replace('{y}', t.ty) : null;
   const p = buildInWorker(null, t, { url, tj, fb: TILE_FALLBACK }, O);
-  const e = { ctx, p, done: false };
-  p.then(() => { e.done = true; }, () => { e.done = true; });
+  const e = { ctx, p, done: false, ok: false };
+  p.then(() => { e.done = true; e.ok = true; }, () => { e.done = true; });
   PRE.set(t.key, e);
 }
 // 미리 만든 조각이 맞는지: 같은 자리(눌렀던 점)와 같은 계절
@@ -1299,8 +1299,11 @@ async function open(sel) {
   // 2) 셰이더 미리 만들기: 하늘·땅·후처리·주변 차와 사람 (여러 개를 동시에, 화면을 멈추지 않고)
   pt = performance.now();
   const vp = variantProxies();
-  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), compileFor(vp),
-    compileShadowFor(R.scene), compileShadowFor(npcSamples()), compileShadowFor(vp)]).then(() => perf('warm', pt, { n: vp.children.length }));
+  // 카드에서 미리 맡긴 조각이 벌써 다 되어 있으면, 그 조각에 쓰인 셰이더만 먼저 만들고(loadTile) 다른 종류는 내려앉은 뒤에 만들어요.
+  // (브라우저가 막 업데이트되어 셰이더를 처음부터 다시 만들어야 할 때 기다리는 시간이 절반쯤으로 줄어요)
+  const ready = first.every((t) => { const e = PRE.get(t.key); return e && e.ok && e.ctx === S.ctx; });
+  const warm = Promise.all([compileFor(R.scene), R.post ? R.post.precompile() : null, compileFor(npcSamples()), ready ? null : compileFor(vp),
+    compileShadowFor(R.scene), compileShadowFor(npcSamples()), ready ? null : compileShadowFor(vp)]).then(() => perf('warm', pt, { n: ready ? 0 : vp.children.length }));
   // 텍스처는 셰이더 준비가 끝난 뒤 올려요 (그래픽 쪽이 셰이더를 만드는 동안 올리면 그만큼 기다려요)
   warm.then(() => { if (sid !== session.id) return; touchPrograms(); preupload(texturesOf(R.M).concat(texturesOf(R.scene)), sid); });
   if (REAL_TEST) startReal(sel, session.id);
@@ -1334,6 +1337,12 @@ async function open(sel) {
   streamAround([S.cam.x, S.cam.z]);
   const yaw = S.cam.yaw; S.cam.yaw = yaw - 0.7; // 살짝 돌면서 내려앉기
   flyTo({ dist: land, pitch: VIEWS.street.pitch, yaw }, 2.8);
+  // 미뤄 둔 셰이더 종류: 내려앉고 나서 만들어 둬요 (나중에 올 조각을 위해)
+  if (ready) setTimeout(() => {
+    if (sid !== session.id) return;
+    const pv = performance.now();
+    Promise.all([compileFor(vp), compileShadowFor(vp)]).then(() => { if (sid === session.id) { touchPrograms(); perf('warmLate', pv, { n: vp.children.length }); } });
+  }, 3200);
 }
 
 // 주변 차·사람 모델의 셰이더를 미리 만들려고 하나씩 만들어 보는 묶음 (화면에는 넣지 않아요)
