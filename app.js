@@ -79,7 +79,7 @@
   /* ---------- 리얼리티뷰 코드는 지도가 뜬 뒤에 받아요 ----------
      three.js 와 거리 만들기 코드(약 2.5MB)를 첫 화면 때 같이 받으면 그만큼 지도가 늦게 떠요.
      지도가 다 뜨고 쉬는 틈에 받고, 그 전에 도로를 누르면 그때 바로 받아요 */
-  const RV_URL = './reality.js?v=26';
+  const RV_URL = './reality.js?v=27';
   let rvP = null;
   function loadRV() {
     // 가장 큰 three.core.js 는 reality.js 를 읽기 전부터 같이 받아요

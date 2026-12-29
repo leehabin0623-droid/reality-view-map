@@ -1,18 +1,18 @@
 // 2단계: 도로·인도를 고르면 열리는 리얼리티뷰 3D 화면
 import * as THREE from 'three';
 import { Sky } from './vendor/three/addons/objects/Sky.js';
-import { Post } from './rv/post.js?v=26';
-import { decodeTile } from './rv/mvt.js?v=26';
-import { buildTile, recolorCrowns } from './rv/tile.js?v=26';
-import { Y_ROAD } from './rv/streets.js?v=26';
-import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=26';
-import * as TX from './rv/textures.js?v=26';
-import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=26';
-import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=26';
-import { matKeys, unpackTile } from './rv/tilecodec.js?v=26';
-import { SignBoard } from './rv/signs.js?v=26';
-import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=26';
-import { makeEnv } from './rv/env.js?v=26';
+import { Post } from './rv/post.js?v=27';
+import { decodeTile } from './rv/mvt.js?v=27';
+import { buildTile, recolorCrowns } from './rv/tile.js?v=27';
+import { Y_ROAD } from './rv/streets.js?v=27';
+import { Graph, Mover, bearingOf, angDiff } from './rv/nav.js?v=27';
+import * as TX from './rv/textures.js?v=27';
+import { makeCar, makePerson, seasonAt, parkedCarGeoms, CAR_PAINT, CAR_GLASS, shadowBlobMat } from './rv/models.js?v=27';
+import { buildLandmarks, LANDMARKS } from './rv/landmarks.js?v=27';
+import { matKeys, unpackTile } from './rv/tilecodec.js?v=27';
+import { SignBoard } from './rv/signs.js?v=27';
+import { facadeMaterial, setFacadeTime, regionOf } from './rv/facade.js?v=27';
+import { makeEnv } from './rv/env.js?v=27';
 
 const TOUCH = matchMedia('(pointer:coarse)').matches;
 
@@ -648,7 +648,7 @@ function startPool() {
   try {
     const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
     for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL('./rv/tileworker.js?v=26', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./rv/tileworker.js?v=27', import.meta.url), { type: 'module' });
       w.onmessage = (e) => {
         const d = e.data;
         if (d.ready) return;

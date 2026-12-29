@@ -63,6 +63,12 @@ window.rvGlyphs = (function () {
 })();
 </script>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+<link rel="preload" href="vendor/maplibre-gl.js" as="script">
+<link rel="preload" href="config.js" as="script">
+<link rel="preload" href="app.js?v=27" as="script">
+<link rel="preload" href="labels.js" as="script">
+<link rel="preload" href="transit.js" as="script">
+<link rel="preload" href="netmap.js" as="script">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -104,12 +110,19 @@ window.rvGlyphs = (function () {
   <div class="tbody"></div>
 </section>
 
-<script src="config.js"></script>
-<script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=26"></script>
-<script src="labels.js"></script>
-<script src="transit.js"></script>
-<script src="netmap.js"></script>
+<script>
+/* 검색창·버튼을 먼저 그린 뒤 지도 프로그램을 실행해요 (파일 받기는 머리의 preload 로 이미 시작했어요). 순서는 그대로 지켜요 */
+(function () {
+  var list = ['config.js', 'vendor/maplibre-gl.js', 'app.js?v=27', 'labels.js', 'transit.js', 'netmap.js'], done = false;
+  function go() {
+    if (done) return;
+    done = true;
+    for (var i = 0; i < list.length; i++) { var el = document.createElement('script'); el.src = list[i]; el.async = false; document.body.appendChild(el); }
+  }
+  requestAnimationFrame(function () { setTimeout(go, 0); });
+  setTimeout(go, 100);
+})();
+</script>
 <!-- 리얼리티뷰(reality.js, three.js)는 app.js 가 지도가 뜬 뒤에 받아요 -->
 </body>
 </html>
